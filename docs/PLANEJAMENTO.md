@@ -304,7 +304,7 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 | Atualizador assinado | 🟡 manifesto Ed25519 + SHA-256 + anti-downgrade/expiração, ferramenta de lançamento (ADR 0009); falta servidor e instalação silenciosa |
 | Crash reporting | 🟡 relatórios locais (navegador e páginas) em `<perfil>/crashes`, página `arara://crashes`; falta envio com consentimento e minidumps nativos |
 | Empacotamento macOS (.app/.dmg, ícone, assinatura ad-hoc) | ✅ script; notarização exige conta Apple Developer |
-| Empacotamento Windows/Linux | ⬜ |
+| Empacotamento Windows/Linux | 🟡 Linux .tar.gz + .deb (`tools/package-linux.sh`), Windows .zip (`tools/package-windows.ps1`), gerados no CI; falta MSIX/Flatpak e assinatura |
 
 ### Fases 2–5
 Não iniciadas. Itens com dependência direta do motor (downloads, localizar na
@@ -333,6 +333,6 @@ contribuir upstream ou manter patches via `[patch.crates-io]` (ADR 0001).
 2. Downloads (exigem trabalho no Servo). Localizar na página já funciona (via script na página; busca nativa no motor ainda seria melhor).
 3. Painel de compatibilidade: ampliar para o top-1.000 e integrar o WPT.
 4. Servidor de lançamentos, chave de produção offline e instalação silenciosa; envio de relatórios de travamento com consentimento.
-5. Empacotamento Windows (MSIX) e Linux (Flatpak).
+5. Empacotamento: MSIX assinado (Windows) e Flatpak (Linux).
 6. **Disco:** o projeto está num SSD externo USB (`/Volumes/S_NAS`, APFS).
    Compilar ali funciona bem; `env.sh` mantém toolchain e builds nesse volume.

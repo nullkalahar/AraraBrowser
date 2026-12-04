@@ -60,6 +60,25 @@ jobs:
       - name: Roteiros de ponta a ponta
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1280x900x24" tests/e2e/run.sh ./target/release/arara
+      - name: Pacote (Linux)
+        if: runner.os == 'Linux'
+        run: tools/package-linux.sh --skip-build
+      - name: Pacote (macOS)
+        if: runner.os == 'macOS'
+        run: tools/package-macos.sh --skip-build
+      - name: Pacote (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tools/package-windows.ps1 -SkipBuild
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pacotes-${{ runner.os }}
+          path: |
+            target/package/*.tar.gz
+            target/package/*.deb
+            target/package/*.dmg
+            target/package/*.zip
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:

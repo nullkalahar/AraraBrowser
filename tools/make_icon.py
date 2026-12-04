@@ -2,7 +2,7 @@
 """Gera o ícone do Arara (PNG 1024x1024) sem dependências externas.
 
 Um quadrado arredondado com três faixas diagonais nas cores da arara-vermelha
-(vermelho, amarelo, azul). Uso: python3 tools/make_icon.py saida.png
+(vermelho, amarelo, azul). Uso: python3 tools/make_icon.py saida.png [tamanho]
 """
 import struct
 import sys
@@ -51,4 +51,10 @@ def main(path):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 2:
+        # Mesmo desenho em outra resolução (proporções de 1024).
+        scale = int(sys.argv[2]) / SIZE
+        SIZE = int(sys.argv[2])
+        RADIUS = round(RADIUS * scale)
+        MARGIN = round(MARGIN * scale)
     main(sys.argv[1] if len(sys.argv) > 1 else "icon.png")

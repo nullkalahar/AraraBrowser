@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Empacota o Arara para Linux em target/package/:
+#   arara-<versão>-linux-<arquitetura>.tar.gz   (descompactar e rodar)
+#   arara_<versão>_<arquitetura-deb>.deb       (Debian/Ubuntu; requer dpkg-deb)
+# Uso: tools/package-linux.sh [--skip-build]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+ARCH=$(uname -m)
+case "$ARCH" in
+  x86_64) DEB_ARCH=amd64 ;;
+  aarch64) DEB_ARCH=arm64 ;;
+  *) DEB_ARCH=$ARCH ;;
+esac
+OUT=target/package
+NAME="arara-${VERSION}-linux-${ARCH}"
+
+if [[ "${1:-}" != "--skip-build" ]]; then
+  cargo build --release -p arara-app
+fi
+
+# Árvore comum (layout FHS sob um prefixo).
+stage() {
+  local root="$1"
+  mkdir -p "$root/bin" "$root/share/applications" "$root/share/icons/hicolor/256x256/apps" \
+    "$root/share/icons/hicolor/512x512/apps" "$root/share/doc/arara"
+  install -m 755 target/release/arara "$root/bin/arara"
+  python3 tools/make_icon.py "$root/share/icons/hicolor/256x256/apps/arara.png" 256
+  python3 tools/make_icon.py "$root/share/icons/hicolor/512x512/apps/arara.png" 512
+  cat > "$root/share/applications/arara.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Arara
+GenericName=Navegador
+Comment=Navegador rápido, seguro e privado
+Exec=arara %U
+Icon=arara
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=arara
+DESKTOP
+  install -m 644 README.md "$root/share/doc/arara/README.md"
+}
+
+rm -rf "$OUT/$NAME" "$OUT/deb"
+mkdir -p "$OUT"
+stage "$OUT/$NAME"
+tar -C "$OUT" -czf "$OUT/$NAME.tar.gz" "$NAME"
+echo "Pacote: $OUT/$NAME.tar.gz ($(du -h "$OUT/$NAME.tar.gz" | cut -f1))"
+
+if command -v dpkg-deb >/dev/null; then
+  DEB_ROOT="$OUT/deb/arara"
+  stage "$DEB_ROOT/usr"
+  mkdir -p "$DEB_ROOT/DEBIAN"
+  SIZE_KB=$(du -sk "$DEB_ROOT/usr" | cut -f1)
+  cat > "$DEB_ROOT/DEBIAN/control" <<CONTROL
+Package: arara
+Version: ${VERSION}
+Section: web
+Priority: optional
+Architecture: ${DEB_ARCH}
+Installed-Size: ${SIZE_KB}
+Depends: libc6, libfontconfig1, libfreetype6, libxkbcommon0, libegl1, libgl1, libx11-6, libxcursor1, libxrandr2, libxi6
+Provides: www-browser
+Maintainer: Arara <dev@arara.invalid>
+Homepage: https://arara.invalid
+Description: Navegador web rápido, seguro e privado
+ Baseado no motor Servo (Rust), com bloqueio de rastreadores e
+ isolamento de processos por site.
+CONTROL
+  dpkg-deb --build --root-owner-group "$DEB_ROOT" "$OUT/arara_${VERSION}_${DEB_ARCH}.deb" >/dev/null
+  echo "Pacote: $OUT/arara_${VERSION}_${DEB_ARCH}.deb"
+fi
