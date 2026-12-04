@@ -4,6 +4,7 @@
 
 mod automation;
 mod browser;
+mod crash_upload;
 mod delegate;
 mod devtools;
 mod keys;
@@ -158,6 +159,7 @@ impl App {
         if let Some(store) = &crashes {
             arara_core::crash::install_panic_hook(store.clone());
         }
+        let crash_upload_status = crash_upload::SharedStatus::default();
         let open_store = |path: &Option<PathBuf>| match path {
             Some(p) => Store::open(p),
             None => Store::in_memory(),
@@ -262,6 +264,7 @@ impl App {
                     update_status.clone(),
                     devtools.clone(),
                     downloads.clone(),
+                    crash_upload_status.clone(),
                 ),
             )
             .map_err(|e| format!("{e:?}"))?;
@@ -347,6 +350,11 @@ impl App {
                 )
             }),
         };
+        // Relatórios de travamento: só com consentimento (vale ao abrir o navegador).
+        if let Some(store) = &crashes {
+            let consent = settings.lock().map(|s| s.crash_upload).unwrap_or(false);
+            crash_upload::spawn(store.clone(), consent, crash_upload_status.clone());
+        }
         let shared = browser::Shared {
             store,
             shield,

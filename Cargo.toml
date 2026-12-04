@@ -54,3 +54,8 @@ debug = "line-tables-only"
 inherits = "release"
 lto = "fat"
 panic = "abort"
+
+# Correções no Servo mantidas aqui até entrarem upstream (ADR 0001).
+# Cada pasta é a versão publicada com o patch descrito em patches/README.md.
+[patch.crates-io]
+servo-net = { path = "patches/servo-net" }

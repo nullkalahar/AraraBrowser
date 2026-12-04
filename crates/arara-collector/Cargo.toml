@@ -1,0 +1,27 @@
+[package]
+name = "arara-collector"
+description = "Servidor de lançamentos do Arara: recebe relatórios de travamento e serve atualizações"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "arara-collector"
+path = "src/main.rs"
+
+[dependencies]
+arara-core.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "fs", "io-util", "time"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+ureq = { version = "3", default-features = false }
+
+[lints]
+workspace = true

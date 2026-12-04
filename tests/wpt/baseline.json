@@ -1,0 +1,82 @@
+{
+ "FileAPI/blob": {
+  "pass": 96,
+  "total": 106
+ },
+ "FileAPI/file": {
+  "pass": 95,
+  "total": 97
+ },
+ "FileAPI/url": {
+  "pass": 60,
+  "total": 86
+ },
+ "compression": {
+  "pass": 233,
+  "total": 319
+ },
+ "console": {
+  "pass": 19,
+  "total": 29
+ },
+ "css/cssom": {
+  "pass": 3403,
+  "total": 3934
+ },
+ "dom/abort": {
+  "pass": 37,
+  "total": 37
+ },
+ "dom/collections": {
+  "pass": 53,
+  "total": 60
+ },
+ "dom/events": {
+  "pass": 492,
+  "total": 832
+ },
+ "dom/nodes": {
+  "pass": 12200,
+  "total": 13983
+ },
+ "encoding": {
+  "pass": 11381,
+  "total": 11903
+ },
+ "encoding/legacy-mb-japanese": {
+  "pass": 447723,
+  "total": 447723
+ },
+ "encoding/legacy-mb-korean": {
+  "pass": 410448,
+  "total": 410448
+ },
+ "encoding/legacy-mb-schinese": {
+  "pass": 660,
+  "total": 660
+ },
+ "encoding/legacy-mb-tchinese": {
+  "pass": 268916,
+  "total": 268916
+ },
+ "encoding/streams": {
+  "pass": 119,
+  "total": 126
+ },
+ "html/webappapis": {
+  "pass": 176,
+  "total": 182
+ },
+ "streams/readable-streams": {
+  "pass": 140,
+  "total": 261
+ },
+ "url": {
+  "pass": 6483,
+  "total": 7474
+ },
+ "webstorage": {
+  "pass": 1266,
+  "total": 1288
+ }
+}

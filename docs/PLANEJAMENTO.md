@@ -286,7 +286,7 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 | Testes unitários (núcleo + app) | ✅ | `cargo test --workspace` |
 | Testes de ponta a ponta com capturas | ✅ | `tests/e2e/`, `--script` |
 | ADRs iniciais | ✅ | `docs/adr/` |
-| Painel de compatibilidade (lista de sites, estado, tempo, capturas) | 🟡 30 sites, 26/30 ok (dez/2026: GitHub, BB e OLX em branco, Twitch esgota o tempo); meta top-1.000 e WPT | `tools/compat.py`, `.github/workflows/nightly.yml` |
+| Painel de compatibilidade (lista de sites, estado, tempo, capturas) | 🟡 30 sites escolhidos: 26/30 ok. Tranco top 1.000: 549 de 679 sites reais ok (81%; meta 98%), triagem por erros de JS. WPT em 16 diretórios (~89% dos subtestes, sem as tabelas de codificação legada) com linha de base e alerta de regressão (ADR 0012) | `tools/compat.py`, `tools/wpt/run.py`, `.github/workflows/nightly.yml` |
 | Bancada de desempenho com linha de base | ✅ | `tools/bench.py`, `tests/bench/` |
 | Negociações (Widevine, Safe Browsing, busca) | ⬜ | ação de negócio, fora do código |
 
@@ -301,8 +301,8 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 | AraraShield: anúncios, rastreadores, apostas, adulto, listas do usuário, SafeSearch | ✅ (ADR 0008; E2E `tests/e2e/ararashield.arara`) |
 | Multiprocesso com isolamento por site (eTLD+1, iframes fora do processo) | ✅ verificado no E2E (`tests/e2e/run.sh`) |
 | Sandbox por SO | 🟡 macOS estágio 2 (Seatbelt `deny default`, sem acesso à pasta pessoal nem a serviços do sistema), Linux estágio 2 (user+net namespaces quando o kernel permite, mais seccomp-bpf), Windows estágio 1 (job object sem processos filhos + mitigações); renderers encerram se o navegador morrer (ADR 0007 e 0010). Falta AppContainer no Windows (patch no Servo) e namespace de montagem no Linux |
-| Atualizador assinado | 🟡 manifesto Ed25519 + SHA-256 + anti-downgrade/expiração, ferramenta de lançamento (ADR 0009); falta servidor e instalação silenciosa |
-| Crash reporting | 🟡 relatórios locais (navegador e páginas) em `<perfil>/crashes`, página `arara://crashes`; falta envio com consentimento e minidumps nativos |
+| Atualizador assinado | 🟡 manifesto Ed25519 + SHA-256 + anti-downgrade/expiração, ferramenta de lançamento (ADR 0009); servidor `arara-collector` serve `/updates/` (ADR 0013). Falta implantar o servidor, a chave de produção offline e a instalação silenciosa |
+| Crash reporting | 🟡 relatórios locais em `<perfil>/crashes`, página `arara://crashes`; envio com consentimento (desligado por padrão, caminhos pessoais viram `~`, cada relatório enviado uma vez) ao `arara-collector` (`POST /v1/crash`, limite de taxa, IP não gravado), verificado de ponta a ponta (ADR 0013). Falta minidumps nativos e o endereço de produção |
 | Empacotamento macOS (.app/.dmg, ícone, assinatura ad-hoc) | ✅ script; notarização exige conta Apple Developer |
 | Empacotamento Windows/Linux | 🟡 Linux .tar.gz + .deb (`tools/package-linux.sh`), Windows .zip (`tools/package-windows.ps1`), gerados no CI; falta MSIX/Flatpak e assinatura |
 
@@ -334,6 +334,9 @@ via `[patch.crates-io]` (ADR 0001).
   resolveu na página de WebGL local, mas ele ainda ocorre ao fechar em sites
   reais com multiprocesso (erro de recepção na thread de WebGL do Servo). Esses
   relatórios são marcados como "ao fechar" e não contam como travamento de página.
+- O painel do Tranco achou um `unreachable!` do `servo-net` (SRI com corpo
+  incompleto) que derrubava bild.de, welt.de e people.com; corrigido em
+  `patches/servo-net` e verificado.
 - User-Agent: o Servo 0.8 envia um UA de Firefox, que os sites com detecção de
   navegador tratam bem. Intervenções por site (UA de Chrome só onde necessário)
   exigem API de UA por webview, que o Servo 0.8 não tem.
@@ -342,8 +345,8 @@ via `[patch.crates-io]` (ADR 0001).
 
 1. Sandbox: AppContainer no Windows (exige patch no Servo para criar o processo de conteúdo) e namespace de montagem no Linux.
 2. Downloads: detectar por `Content-Disposition` exige expor os cabeçalhos da resposta no Servo (patch).
-3. Painel de compatibilidade: ampliar para o top-1.000 e integrar o WPT.
-4. Servidor de lançamentos, chave de produção offline e instalação silenciosa; envio de relatórios de travamento com consentimento.
+3. Compatibilidade: triar os 118 sites em branco e os 9 que esgotam o tempo no Tranco (erros de JS no painel) e corrigir no Servo via `patches/`.
+4. Implantar o `arara-collector` atrás de TLS, gerar a chave de produção offline e fazer a instalação silenciosa das atualizações.
 5. Empacotamento: MSIX assinado (Windows) e Flatpak (Linux).
 6. **Disco:** o projeto está num SSD externo USB (`/Volumes/S_NAS`, APFS).
    Compilar ali funciona bem; `env.sh` mantém toolchain e builds nesse volume.

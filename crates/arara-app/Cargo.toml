@@ -15,6 +15,7 @@ arara-net.workspace = true
 arara-privacy.workspace = true
 arara-update.workspace = true
 arara-download.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 arara-sandbox = { path = "../arara-sandbox" }
 arara-storage.workspace = true
 # Todo acesso ao motor passa pelo arara-engine.

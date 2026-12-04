@@ -37,6 +37,8 @@ pub struct Settings {
     pub devtools_enabled: bool,
     /// Pasta de downloads; `None` = a pasta padrão do sistema.
     pub download_dir: Option<String>,
+    /// Enviar relatórios de travamento (consentimento explícito; padrão: não).
+    pub crash_upload: bool,
 }
 
 impl Default for Settings {
@@ -56,6 +58,7 @@ impl Default for Settings {
             shield_deny: Vec::new(),
             devtools_enabled: false,
             download_dir: None,
+            crash_upload: false,
         }
     }
 }

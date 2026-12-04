@@ -141,8 +141,48 @@ impl CrashStore {
         if files.len() > keep {
             for old in &files[..files.len() - keep] {
                 let _ = fs::remove_file(old);
+                let _ = fs::remove_file(sent_marker(old));
             }
         }
+    }
+
+    /// Relatórios ainda não enviados, do mais antigo para o mais recente.
+    pub fn pending_upload(&self) -> Vec<(PathBuf, CrashReport)> {
+        self.files()
+            .into_iter()
+            .filter(|p| !sent_marker(p).exists())
+            .filter_map(|p| {
+                let report = serde_json::from_slice(&fs::read(&p).ok()?).ok()?;
+                Some((p, report))
+            })
+            .collect()
+    }
+
+    pub fn is_sent(&self, report_path: &Path) -> bool {
+        sent_marker(report_path).exists()
+    }
+
+    /// Quantos relatórios já foram enviados.
+    pub fn sent_count(&self) -> usize {
+        self.files().iter().filter(|p| sent_marker(p).exists()).count()
+    }
+
+    /// Envia os relatórios pendentes com `post(corpo_json)`. Para no primeiro
+    /// erro (rede fora, servidor recusando) e devolve quantos foram enviados.
+    /// Envia no máximo `max` por vez.
+    pub fn upload_pending(
+        &self,
+        max: usize,
+        mut post: impl FnMut(&str) -> Result<(), String>,
+    ) -> Result<usize, String> {
+        let mut sent = 0;
+        for (path, report) in self.pending_upload().into_iter().take(max) {
+            let body = upload_payload(&report);
+            post(&body)?;
+            fs::write(sent_marker(&path), b"").map_err(|e| e.to_string())?;
+            sent += 1;
+        }
+        Ok(sent)
     }
 
     /// Relatórios, do mais recente para o mais antigo. Arquivos ilegíveis são ignorados.
@@ -158,6 +198,47 @@ impl CrashStore {
     pub fn clear(&self) {
         self.prune(0);
     }
+}
+
+fn sent_marker(report_path: &Path) -> PathBuf {
+    report_path.with_extension("sent")
+}
+
+/// Corpo enviado ao servidor: o relatório com os caminhos da pasta pessoal
+/// trocados por `~` (o nome do usuário aparece neles).
+pub fn upload_payload(report: &CrashReport) -> String {
+    let mut r = report.clone();
+    r.reason = redact_paths(&r.reason);
+    r.backtrace = r.backtrace.as_deref().map(redact_paths);
+    serde_json::to_string(&r).unwrap_or_default()
+}
+
+/// Troca a pasta pessoal por `~`, inclusive de outros usuários
+/// (`/Users/x/`, `/home/x/`, `C:\\Users\\x\\`).
+pub fn redact_paths(text: &str) -> String {
+    let mut out = text.to_owned();
+    if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
+        let home = home.to_string_lossy().trim_end_matches(['/', '\\']).to_owned();
+        if home.len() > 1 {
+            out = out.replace(&home, "~");
+        }
+    }
+    for prefix in ["/Users/", "/home/", "C:\\Users\\", "c:\\users\\"] {
+        let mut result = String::with_capacity(out.len());
+        let mut rest = out.as_str();
+        while let Some(i) = rest.find(prefix) {
+            result.push_str(&rest[..i]);
+            let after = &rest[i + prefix.len()..];
+            let end = after
+                .find(['/', '\\', ' ', '\n', ':', ')'])
+                .unwrap_or(after.len());
+            result.push('~');
+            rest = &after[end..];
+        }
+        result.push_str(rest);
+        out = result;
+    }
+    out
 }
 
 /// Instala um gancho de panic que grava um relatório do processo do
@@ -211,6 +292,69 @@ mod tests {
         assert_eq!(list[0].page.as_deref(), Some("https://a.test/p"));
         store.clear();
         assert!(store.list().is_empty());
+    }
+
+    #[test]
+    fn redacts_home_paths() {
+        let text =
+            "panicked at /Users/maria/src/x.rs:10\n  at /home/joao/.cargo/y.rs\n  C:\\Users\\ana\\app\\z.rs";
+        let r = redact_paths(text);
+        assert!(
+            !r.contains("maria") && !r.contains("joao") && !r.contains("ana"),
+            "{r}"
+        );
+        assert!(r.contains("~/src/x.rs:10") && r.contains("~/.cargo/y.rs"), "{r}");
+    }
+
+    #[test]
+    fn uploads_each_report_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CrashStore::new(dir.path());
+        for i in 0..3 {
+            let mut r = CrashReport::new(
+                CrashKind::Content,
+                format!("falha {i} em /Users/maria/a.rs"),
+                None,
+                None,
+            );
+            r.time = 100 + i;
+            store.write(&r).unwrap();
+        }
+        let mut bodies = Vec::new();
+        // Limite por vez.
+        assert_eq!(
+            store.upload_pending(2, |b| {
+                bodies.push(b.to_owned());
+                Ok(())
+            }),
+            Ok(2)
+        );
+        assert_eq!(store.pending_upload().len(), 1);
+        // Erro de rede: nada marcado como enviado.
+        assert!(store.upload_pending(10, |_| Err("fora do ar".into())).is_err());
+        assert_eq!(store.pending_upload().len(), 1);
+        assert_eq!(
+            store.upload_pending(10, |b| {
+                bodies.push(b.to_owned());
+                Ok(())
+            }),
+            Ok(1)
+        );
+        assert_eq!(store.upload_pending(10, |_| panic!("nada mais a enviar")), Ok(0));
+        assert_eq!(bodies.len(), 3);
+        assert_eq!(store.sent_count(), 3);
+        assert!(
+            bodies.iter().all(|b| !b.contains("maria")),
+            "caminhos pessoais vazaram"
+        );
+        // A lista local continua completa.
+        assert_eq!(store.list().len(), 3);
+        store.clear();
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            0,
+            "marcas .sent apagadas junto"
+        );
     }
 
     #[test]

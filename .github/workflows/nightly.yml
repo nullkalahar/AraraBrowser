@@ -14,7 +14,7 @@ jobs:
   compat-bench:
     name: Compatibilidade e desempenho (macOS)
     runs-on: macos-latest
-    timeout-minutes: 180
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -22,8 +22,15 @@ jobs:
       - run: cargo build --release -p arara-app
       - name: Bancada (compara com a linha de base do próprio runner, se existir)
         run: python3 tools/bench.py --bin target/release/arara --runs 7 --baseline tests/bench/baseline-ci.json
-      - name: Painel de compatibilidade
+      - name: Painel de compatibilidade (30 sites escolhidos)
         run: python3 tools/compat.py --bin target/release/arara
+      - name: Painel de compatibilidade (Tranco top 1.000)
+        run: python3 tools/compat.py tests/compat/tranco-top1000.txt --bin target/release/arara --jobs 3 --out target/compat-tranco --timeout 45
+      - name: WPT (subconjunto estático; falha se algum diretório regredir)
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/web-platform-tests/wpt.git ../wpt
+          (cd ../wpt && git sparse-checkout set resources common $(grep -v '^#' "$GITHUB_WORKSPACE/tests/wpt/dirs.txt"))
+          python3 -I tools/wpt/run.py --wpt ../wpt --bin target/release/arara --compare tests/wpt/baseline.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -32,4 +39,8 @@ jobs:
             target/compat/index.html
             target/compat/results.json
             target/compat/shots/
+            target/compat-tranco/index.html
+            target/compat-tranco/results.json
+            target/wpt/index.html
+            target/wpt/summary.json
             target/bench/results.json

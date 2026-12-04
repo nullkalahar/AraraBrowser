@@ -50,6 +50,7 @@ pub struct AraraProtocol {
     updates: crate::updates::SharedStatus,
     devtools: Arc<crate::devtools::DevtoolsState>,
     downloads: arara_download::Manager,
+    crash_upload: crate::crash_upload::SharedStatus,
 }
 
 impl AraraProtocol {
@@ -65,6 +66,7 @@ impl AraraProtocol {
         updates: crate::updates::SharedStatus,
         devtools: Arc<crate::devtools::DevtoolsState>,
         downloads: arara_download::Manager,
+        crash_upload: crate::crash_upload::SharedStatus,
     ) -> Self {
         AraraProtocol {
             token,
@@ -78,6 +80,7 @@ impl AraraProtocol {
             updates,
             devtools,
             downloads,
+            crash_upload,
         }
     }
 
@@ -264,6 +267,7 @@ impl AraraProtocol {
         s.shield_gambling = checked("shield_gambling");
         s.shield_family = checked("shield_family");
         s.devtools_enabled = checked("devtools");
+        s.crash_upload = checked("crash_upload");
         let domains = |k: &str| -> Vec<String> {
             let mut v: Vec<String> = query(url, k)
                 .unwrap_or_default()
@@ -316,7 +320,9 @@ impl AraraProtocol {
 <section><h2>Privacidade e segurança</h2>
 <label><input type="checkbox" name="shield" {}> Bloquear rastreadores e anúncios</label>
 <label><input type="checkbox" name="strip" {}> Remover parâmetros de rastreamento dos links (utm_*, fbclid…)</label>
-<label><input type="checkbox" name="https_only" {}> Usar sempre HTTPS (modo só-HTTPS)</label></section>
+<label><input type="checkbox" name="https_only" {}> Usar sempre HTTPS (modo só-HTTPS)</label>
+<label><input type="checkbox" name="crash_upload" {}> Enviar relatórios de travamento para ajudar a corrigir o Arara</label>
+<p class="hint">Vai o motivo do travamento, a versão, o sistema e o endereço da página sem parâmetros. Caminhos da sua pasta pessoal são removidos. Veja os relatórios em <a href="arara://crashes/">arara://crashes</a>.</p></section>
 <section><h2>AraraShield</h2>
 <p class="hint">Bloqueio por domínio, com as mesmas categorias do app AraraShield.</p>
 <label><input type="checkbox" name="shield_ads" {}> Publicidade e pop-ups</label>
@@ -344,6 +350,7 @@ impl AraraProtocol {
             check(s.shield_enabled),
             check(s.strip_tracking_params),
             check(s.https_only),
+            check(s.crash_upload),
             check(s.shield_ads),
             check(s.shield_tracking),
             check(s.shield_gambling),
@@ -486,9 +493,23 @@ ou inicie com <code>--devtools</code>.</p>"#
                 escape(&self.token)
             )
         };
+        use crate::crash_upload::UploadStatus;
+        let sent = self.crashes.as_ref().map_or(0, |s| s.sent_count());
+        let status = self.crash_upload.lock().map(|s| s.clone()).unwrap_or_default();
+        let upload = match status {
+            UploadStatus::NoConsent => "Ficam só neste computador. Para enviá-los e ajudar a corrigir o Arara, \
+                ative em <a href=\"arara://settings/\">Configurações › Privacidade</a>."
+                .to_owned(),
+            UploadStatus::NoServer => {
+                "Envio autorizado, mas o servidor de relatórios ainda não está disponível: ficam neste computador.".to_owned()
+            },
+            UploadStatus::Sending => "Enviando…".to_owned(),
+            UploadStatus::Done(_) => format!("Envio autorizado. {sent} relatório(s) enviado(s)."),
+            UploadStatus::Failed(e) => format!("Envio autorizado, mas falhou ({}); tentaremos de novo na próxima abertura.", escape(&e)),
+        };
         let body = format!(
             r#"<main><h1>Relatórios de travamento</h1>
-<p class="hint">Ficam só neste computador. Das páginas, guardamos apenas o endereço sem parâmetros.</p>{content}</main>"#
+<p class="hint">{upload}</p>{content}</main>"#
         );
         page("Relatórios de travamento", &body)
     }

@@ -14,3 +14,7 @@ Um ADR aceito não é editado: se a decisão mudar, escreva outro que o substitu
 | [0007](0007-sandbox-do-processo-de-conteudo.md) | Sandbox Seatbelt no processo de conteúdo | Aceito |
 | [0008](0008-ararashield-no-navegador.md) | AraraShield integrado (domínios por categoria, SafeSearch) | Aceito |
 | [0009](0009-atualizador-assinado.md) | Atualizador com manifesto assinado (Ed25519) | Aceito |
+| [0010](0010-sandbox-estagio-2.md) | Sandbox estágio 2 (macOS, Linux, Windows) | Aceito |
+| [0011](0011-downloads.md) | Downloads feitos pelo navegador | Aceito |
+| [0012](0012-compatibilidade-tranco-e-wpt.md) | Compatibilidade: Tranco top 1.000 e WPT | Aceito |
+| [0013](0013-relatorios-e-servidor-de-lancamentos.md) | Envio de relatórios e servidor de lançamentos | Aceito |

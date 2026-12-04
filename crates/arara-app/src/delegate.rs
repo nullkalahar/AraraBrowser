@@ -105,6 +105,15 @@ fn resource_type(destination: &str, main_frame: bool) -> ResourceType {
 }
 
 impl WebViewDelegate for ContentDelegate {
+    /// Erros de JavaScript das páginas, para diagnóstico de compatibilidade
+    /// (`ARARA_LOG=arara::console=debug`; só no log local).
+    fn show_console_message(&self, _webview: WebView, level: servo::ConsoleLogLevel, message: String) {
+        if matches!(level, servo::ConsoleLogLevel::Error) {
+            let line: String = message.lines().next().unwrap_or("").chars().take(300).collect();
+            tracing::debug!(target: "arara::console", "erro de página: {line}");
+        }
+    }
+
     fn notify_new_frame_ready(&self, _webview: WebView) {
         self.window.request_redraw();
     }

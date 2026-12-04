@@ -1,0 +1,17 @@
+# Diretórios do WPT executados por tools/wpt/run.py (só testes estáticos).
+url
+encoding
+dom/nodes
+dom/events
+dom/abort
+dom/collections
+webstorage
+console
+FileAPI/blob
+FileAPI/file
+FileAPI/url
+html/webappapis/timers
+html/webappapis/structured-clone
+css/cssom
+streams/readable-streams
+compression
