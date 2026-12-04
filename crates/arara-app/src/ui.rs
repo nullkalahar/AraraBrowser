@@ -27,6 +27,16 @@ pub enum UiAction {
     UiFocus,
     FocusContent,
     ShieldToggle,
+    /// A webview de pop-ups terminou de carregar.
+    PopupReady,
+    /// Resposta a um pop-up (`<select>`, menu de contexto ou diálogo).
+    ControlResponse {
+        ok: bool,
+        #[serde(default)]
+        choice: Option<usize>,
+        #[serde(default)]
+        value: Option<String>,
+    },
 }
 
 /// Estado enviado do núcleo para a UI a cada mudança.
@@ -72,6 +82,10 @@ mod tests {
         assert_eq!(parse(r#"{"cmd":"ui-height","px":200}"#), UiMessage::Ui(UiAction::UiHeight { px: 200.0 }));
         assert_eq!(parse(r#"{"cmd":"new-tab"}"#), UiMessage::Command(Command::NewTab));
         assert_eq!(parse(r#"{"cmd":"back"}"#), UiMessage::Command(Command::Back));
+        assert_eq!(
+            parse(r#"{"cmd":"control-response","ok":true,"choice":2}"#),
+            UiMessage::Ui(UiAction::ControlResponse { ok: true, choice: Some(2), value: None })
+        );
         assert!(serde_json::from_str::<UiMessage>(r#"{"cmd":"rm-rf"}"#).is_err());
     }
 

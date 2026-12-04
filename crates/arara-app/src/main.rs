@@ -5,6 +5,7 @@
 mod browser;
 mod delegate;
 mod keys;
+mod popup;
 mod protocol;
 mod ui;
 

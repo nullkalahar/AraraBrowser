@@ -188,7 +188,7 @@ function render(s) {
 function focusLocation() {
   const u = $("url");
   u.focus();
-  u.select();
+  if (u.value) u.select();
 }
 
 function setHeight(open) {
@@ -244,7 +244,7 @@ function go(input) {
 }
 
 const url = $("url");
-url.addEventListener("focus", () => { editing = true; url.select(); send({ cmd: "ui-focus" }); });
+url.addEventListener("focus", () => { editing = true; if (url.value) url.select(); send({ cmd: "ui-focus" }); });
 url.addEventListener("blur", () => { editing = false; closeSuggest(); $("url").value = state.displayUrl || ""; });
 url.addEventListener("input", updateSuggest);
 url.addEventListener("keydown", (e) => {

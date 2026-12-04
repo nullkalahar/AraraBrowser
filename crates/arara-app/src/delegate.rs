@@ -34,6 +34,8 @@ pub enum EngineEvent {
     /// Recarregar `WebViewId` em outra URL (ex.: sem parâmetros de rastreio).
     Redirect(WebViewId, Url),
     UiLoaded,
+    ShowControl(WebViewId, servo::EmbedderControl),
+    HideControl(servo::EmbedderControlId),
 }
 
 pub type EventQueue = Rc<RefCell<VecDeque<EngineEvent>>>;
@@ -110,6 +112,14 @@ impl WebViewDelegate for ContentDelegate {
         self.push(EngineEvent::Crashed(webview.id(), reason));
     }
 
+    fn show_embedder_control(&self, webview: WebView, control: servo::EmbedderControl) {
+        self.push(EngineEvent::ShowControl(webview.id(), control));
+    }
+
+    fn hide_embedder_control(&self, _webview: WebView, id: servo::EmbedderControlId) {
+        self.push(EngineEvent::HideControl(id));
+    }
+
     fn request_navigation(&self, webview: WebView, request: NavigationRequest) {
         // Navegações de topo perdem parâmetros de rastreamento (utm_*, fbclid…).
         if self.shield.borrow().enabled() {
@@ -160,6 +170,8 @@ impl WebViewDelegate for ContentDelegate {
 pub struct UiDelegate {
     pub window: Rc<Window>,
     pub events: EventQueue,
+    /// `true` para a webview de pop-ups (não anuncia `UiLoaded`).
+    pub popup: bool,
 }
 
 impl WebViewDelegate for UiDelegate {
@@ -168,7 +180,7 @@ impl WebViewDelegate for UiDelegate {
     }
 
     fn notify_load_status_changed(&self, _webview: WebView, status: LoadStatus) {
-        if status == LoadStatus::Complete {
+        if status == LoadStatus::Complete && !self.popup {
             self.events.borrow_mut().push_back(EngineEvent::UiLoaded);
             self.window.request_redraw();
         }

@@ -1,0 +1,13 @@
+# Registros de decisão de arquitetura (ADRs)
+
+Cada decisão importante e difícil de reverter ganha um arquivo numerado.
+Um ADR aceito não é editado: se a decisão mudar, escreva outro que o substitua.
+
+| Nº | Decisão | Estado |
+|----|---------|--------|
+| [0001](0001-servo-via-arara-engine.md) | Servo como crate, acessado só pelo `arara-engine` | Aceito |
+| [0002](0002-ui-html-renderizada-pelo-servo.md) | Interface em HTML renderizada pelo próprio Servo | Aceito |
+| [0003](0003-canal-ui-nucleo-arara-scheme.md) | Canal UI → núcleo pelo esquema `arara://` com token | Aceito |
+| [0004](0004-multiprocesso-por-padrao.md) | Multiprocesso ligado por padrão | Aceito |
+| [0005](0005-sqlite-para-dados-do-perfil.md) | SQLite para histórico e favoritos | Aceito |
+| [0006](0006-ambiente-no-volume-do-projeto.md) | Toolchain e caches no volume do projeto | Aceito |

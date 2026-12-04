@@ -26,6 +26,7 @@ use url::Url;
 use crate::ui::UiMessage;
 
 const TOOLBAR_HTML: &str = include_str!("../ui/toolbar.html");
+const POPUP_HTML: &str = include_str!("../ui/popup.html");
 const PAGE_CSS: &str = include_str!("../ui/page.css");
 
 /// Envia mensagens da UI para a thread principal e a acorda.
@@ -72,6 +73,7 @@ impl AraraProtocol {
             ("ui", "/toolbar.html") if is_document => {
                 Reply::html(TOOLBAR_HTML.replace("{{TOKEN}}", &self.token))
             },
+            ("ui", "/popup.html") if is_document => Reply::html(POPUP_HTML.replace("{{TOKEN}}", &self.token)),
             ("ui", "/cmd") => {
                 if !self.authorized(url) {
                     return Reply::forbidden();
@@ -142,7 +144,7 @@ impl AraraProtocol {
         for site in &sites {
             let host = site.url.host_str().unwrap_or("").trim_start_matches("www.");
             let name = if site.title.is_empty() { host } else { site.title.as_str() };
-            let letter = host.chars().next().unwrap_or('?').to_uppercase().to_string();
+            let letter = name.chars().find(|c| c.is_alphanumeric()).unwrap_or('?').to_uppercase().to_string();
             grid.push_str(&format!(
                 r#"<a class="site" href="{}"><div class="letter">{}</div><div class="name">{}</div></a>"#,
                 escape(site.url.as_str()),

@@ -28,6 +28,7 @@ use winit::window::{CursorIcon, Window};
 
 use crate::delegate::{ContentDelegate, EngineEvent, EventQueue, UiDelegate};
 use crate::keys;
+use crate::popup::{Popup, Viewport};
 use crate::ui::{UiAction, UiMessage, UiState, UiTab};
 
 /// Altura base da interface (abas + barra), em pixels CSS.
@@ -52,6 +53,10 @@ pub struct Browser {
     content_ctx: Rc<OffscreenRenderingContext>,
     ui_webview: WebView,
     ui_ready: bool,
+    popup_ctx: Rc<OffscreenRenderingContext>,
+    popup_webview: WebView,
+    popup_ready: bool,
+    popup: Option<Popup>,
     /// Altura atual da interface em pixels CSS (cresce com a lista de sugestões).
     ui_css_height: f32,
 
@@ -107,13 +112,23 @@ impl Browser {
 
         let events: EventQueue = Rc::new(RefCell::new(VecDeque::new()));
 
-        let ui_delegate = Rc::new(UiDelegate { window: window.clone(), events: events.clone() });
+        let ui_delegate = Rc::new(UiDelegate { window: window.clone(), events: events.clone(), popup: false });
         let ui_webview = WebViewBuilder::new(&servo, ui_ctx.clone())
             .url(Url::parse("arara://ui/toolbar.html").expect("URL fixa"))
             .hidpi_scale_factor(Scale::new(hidpi))
             .delegate(ui_delegate)
             .build();
         ui_webview.show();
+
+        // Webview dos pop-ups (<select>, menus, diálogos): criada uma vez e
+        // redimensionada a cada uso, para abrir sem atraso.
+        let popup_ctx = Rc::new(window_ctx.offscreen_context(PhysicalSize::new(320, 240)));
+        let popup_delegate = Rc::new(UiDelegate { window: window.clone(), events: events.clone(), popup: true });
+        let popup_webview = WebViewBuilder::new(&servo, popup_ctx.clone())
+            .url(Url::parse("arara://ui/popup.html").expect("URL fixa"))
+            .hidpi_scale_factor(Scale::new(hidpi))
+            .delegate(popup_delegate)
+            .build();
 
         let content_delegate = Rc::new(ContentDelegate {
             window: window.clone(),
@@ -134,6 +149,10 @@ impl Browser {
             content_ctx,
             ui_webview,
             ui_ready: false,
+            popup_ctx,
+            popup_webview,
+            popup_ready: false,
+            popup: None,
             ui_css_height: TOOLBAR_CSS_HEIGHT,
             tabs: TabStrip::new(),
             webviews: HashMap::new(),
@@ -249,6 +268,9 @@ impl Browser {
     }
 
     fn activate(&mut self, id: TabId) {
+        if self.tabs.active_id() != Some(id) {
+            self.dismiss_popup();
+        }
         if !self.tabs.activate(id) {
             return;
         }
@@ -516,6 +538,14 @@ impl Browser {
                     self.focus_location();
                 }
             },
+            EngineEvent::ShowControl(wv, control) => self.show_control(wv, control),
+            EngineEvent::HideControl(id) => {
+                if self.popup.as_ref().is_some_and(|p| p.id() == id) {
+                    self.popup = None;
+                    self.popup_webview.hide();
+                    self.window.request_redraw();
+                }
+            },
             EngineEvent::CursorChanged(cursor) => self.window.set_cursor(to_cursor_icon(cursor)),
             EngineEvent::NewWebView { opener, webview } => {
                 let opener_tab = self.by_webview.get(&opener).copied();
@@ -642,9 +672,89 @@ impl Browser {
                 },
                 UiAction::FocusContent => self.focus_content(),
                 UiAction::ShieldToggle => self.toggle_shield_for_active(),
+                UiAction::PopupReady => self.popup_ready = true,
+                UiAction::ControlResponse { ok, choice, value } => {
+                    if let Some(popup) = self.popup.take() {
+                        popup.respond(ok, choice, value);
+                    }
+                    self.popup_webview.hide();
+                    self.focus_content();
+                },
             },
         }
         self.window.request_redraw();
+    }
+
+    fn viewport(&self) -> Viewport {
+        let size = self.window.inner_size();
+        let hidpi = self.hidpi();
+        Viewport {
+            width: size.width as f32 / hidpi,
+            height: size.height as f32 / hidpi,
+            content_top: TOOLBAR_CSS_HEIGHT,
+            hidpi,
+        }
+    }
+
+    fn show_control(&mut self, webview: WebViewId, control: servo::EmbedderControl) {
+        // Só a aba ativa pode abrir pop-ups; os demais são respondidos por padrão.
+        let is_active = self.by_webview.get(&webview).copied() == self.tabs.active_id();
+        if !is_active || !self.popup_ready {
+            return;
+        }
+        self.dismiss_popup();
+        let origin = self
+            .tabs
+            .active()
+            .and_then(|t| t.url.as_ref())
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .unwrap_or_default();
+        let popup = match Popup::for_control(control, self.viewport(), origin) {
+            Ok(popup) => popup,
+            Err(other) => {
+                tracing::info!("controle ainda não suportado; usando resposta padrão");
+                drop(other);
+                return;
+            },
+        };
+        let hidpi = self.hidpi();
+        let size = PhysicalSize::new(
+            (popup.rect.w * hidpi).round().max(1.0) as u32,
+            (popup.rect.h * hidpi).round().max(1.0) as u32,
+        );
+        self.popup_webview.resize(size);
+        match serde_json::to_string(&popup.payload) {
+            Ok(json) => self.popup_webview.evaluate_javascript(format!("arara.show({json})"), |_| {}),
+            Err(e) => tracing::error!("pop-up não serializável: {e}"),
+        }
+        self.popup_webview.show();
+        self.popup_webview.set_focused(true);
+        if let Some(w) = self.active_webview() {
+            w.set_focused(false);
+        }
+        self.popup = Some(popup);
+        self.window.request_redraw();
+    }
+
+    fn dismiss_popup(&mut self) {
+        if let Some(popup) = self.popup.take() {
+            popup.respond(false, None, None);
+            self.popup_webview.hide();
+            self.window.request_redraw();
+        }
+    }
+
+    /// Retângulo do pop-up em pixels físicos (origem no canto superior esquerdo).
+    fn popup_rect_px(&self) -> Option<(f32, f32, f32, f32)> {
+        let p = self.popup.as_ref()?;
+        let s = self.hidpi();
+        Some((p.rect.x * s, p.rect.y * s, p.rect.w * s, p.rect.h * s))
+    }
+
+    fn point_in_popup(&self, pos: PhysicalPosition<f64>) -> Option<DevicePoint> {
+        let (x, y, w, h) = self.popup_rect_px()?;
+        let (px, py) = (pos.x as f32, pos.y as f32);
+        (px >= x && px < x + w && py >= y && py < y + h).then(|| DevicePoint::new(px - x, py - y))
     }
 
     fn push_ui_state(&mut self) {
@@ -778,6 +888,15 @@ impl Browser {
         if let Some(blit) = self.ui_ctx.render_to_parent_callback() {
             blit(&gl, Rect::new(Point2D::new(0, h - ui_h), Size2D::new(w, ui_h)));
         }
+        if let Some((px, py, pw, ph)) = self.popup_rect_px() {
+            self.popup_webview.paint();
+            let _ = self.window_ctx.make_current();
+            if let Some(blit) = self.popup_ctx.render_to_parent_callback() {
+                let (px, pw, ph) = (px.round() as i32, pw.round() as i32, ph.round() as i32);
+                let gl_y = h - py.round() as i32 - ph;
+                blit(&gl, Rect::new(Point2D::new(px, gl_y), Size2D::new(pw, ph)));
+            }
+        }
         self.take_scheduled_screenshot(w, h);
         self.window_ctx.present();
     }
@@ -825,6 +944,10 @@ impl Browser {
 
     pub fn cursor_moved(&mut self, pos: PhysicalPosition<f64>) {
         self.cursor = pos;
+        if let Some(point) = self.point_in_popup(pos) {
+            self.popup_webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(point.into())));
+            return;
+        }
         let (in_ui, point) = self.target_at(pos);
         if in_ui != self.pointer_in_ui {
             let left = if in_ui { self.active_webview().cloned() } else { Some(self.ui_webview.clone()) };
@@ -842,6 +965,29 @@ impl Browser {
     }
 
     pub fn mouse_input(&mut self, state: ElementState, button: winit::event::MouseButton) {
+        if self.popup.is_some() {
+            if let Some(point) = self.point_in_popup(self.cursor) {
+                let action = match state {
+                    ElementState::Pressed => MouseButtonAction::Down,
+                    ElementState::Released => MouseButtonAction::Up,
+                };
+                self.popup_webview.notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
+                    action,
+                    MouseButton::Primary,
+                    point.into(),
+                )));
+                return;
+            }
+            let modal = self.popup.as_ref().is_some_and(Popup::is_modal);
+            if modal {
+                // Diálogos do site bloqueiam a página até serem respondidos.
+                return;
+            }
+            if state == ElementState::Pressed {
+                self.dismiss_popup();
+            }
+            return;
+        }
         let (in_ui, point) = self.target_at(self.cursor);
         let button = match button {
             winit::event::MouseButton::Left => MouseButton::Primary,
@@ -905,6 +1051,11 @@ impl Browser {
     }
 
     pub fn keyboard_input(&mut self, event: &KeyEvent) {
+        if self.popup.is_some() {
+            let dom_event = InputEvent::Keyboard(keys::to_keyboard_event(event, self.modifiers));
+            self.popup_webview.notify_input_event(dom_event);
+            return;
+        }
         if event.state == ElementState::Pressed {
             let name = keys::shortcut_key_name(&event.logical_key);
             let shortcut = Shortcut {

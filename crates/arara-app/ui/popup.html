@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Arara popup</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #fff;
+    font: 14px -apple-system, "Segoe UI", system-ui, Arial, sans-serif; color: #1d2129; user-select: none; }
+  #root { height: 100%; overflow-y: auto; border: 1px solid #c9ced6; border-radius: 8px; }
+  .row { height: 30px; line-height: 30px; padding: 0 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+  .row.sel, .row:hover:not(.disabled) { background: #1e5aa8; color: #fff; }
+  .row.checked::before { content: "✓"; display: inline-block; width: 16px; margin-left: -6px; }
+  .row.disabled { color: #a4a9b3; }
+  .group { height: 30px; line-height: 30px; padding: 0 10px; font-weight: 600; color: #5d6573; }
+  .sep { height: 1px; margin: 4px 0; background: #e1e4ea; }
+  .list { padding: 4px 0; }
+  /* Diálogos do site: visual distinto da UI do navegador, com a origem em destaque. */
+  .dialog { padding: 18px 20px; display: flex; flex-direction: column; height: 100%; }
+  .origin { font-weight: 600; margin-bottom: 8px; }
+  .msg { flex: 1; overflow-y: auto; white-space: pre-wrap; word-break: break-word; user-select: text; }
+  .dialog input { margin-top: 10px; height: 32px; border: 1px solid #c9ced6; border-radius: 6px; padding: 0 10px; font: inherit; }
+  .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+  button { height: 32px; min-width: 84px; border-radius: 16px; border: 1px solid #c9ced6; background: #fff; font: inherit; }
+  button.primary { background: #1e5aa8; color: #fff; border-color: #1e5aa8; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+"use strict";
+const TOKEN = "{{TOKEN}}";
+let current = null;
+let selected = -1;
+let rows = [];
+
+function respond(msg) {
+  current = null;
+  fetch("arara://ui/cmd?t=" + TOKEN + "&c=" + encodeURIComponent(JSON.stringify(Object.assign({ cmd: "control-response" }, msg))));
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function highlight(i) {
+  rows.forEach((r, j) => r.el.classList.toggle("sel", j === i));
+  selected = i;
+  if (rows[i]) rows[i].el.scrollIntoView({ block: "nearest" });
+}
+
+function show(p) {
+  current = p;
+  rows = [];
+  selected = -1;
+  const root = document.getElementById("root");
+  root.replaceChildren();
+  if (p.kind === "select" || p.kind === "menu") {
+    const list = el("div", "list");
+    for (const item of p.items) {
+      if (item.separator) { list.append(el("div", "sep")); continue; }
+      if (item.group) { list.append(el("div", "group", item.label)); continue; }
+      const row = el("div", "row" + (item.enabled ? "" : " disabled") + (item.checked ? " checked" : ""), item.label);
+      if (item.enabled) {
+        const idx = rows.length;
+        rows.push({ el: row, choice: item.choice });
+        row.addEventListener("mousemove", () => highlight(idx));
+        row.addEventListener("mouseup", () => respond({ ok: true, choice: item.choice }));
+      }
+      if (item.checked && selected < 0) selected = rows.length - 1;
+      list.append(row);
+    }
+    root.append(list);
+    if (selected >= 0) highlight(selected);
+  } else {
+    const box = el("div", "dialog");
+    box.append(el("div", "origin", p.origin ? p.origin + " diz:" : "Esta página diz:"));
+    box.append(el("div", "msg", p.message));
+    let input = null;
+    if (p.kind === "prompt") {
+      input = el("input");
+      input.value = p.value || "";
+      box.append(input);
+    }
+    const buttons = el("div", "buttons");
+    if (p.kind !== "alert") {
+      const cancel = el("button", "", "Cancelar");
+      cancel.addEventListener("click", () => respond({ ok: false }));
+      buttons.append(cancel);
+    }
+    const ok = el("button", "primary", "OK");
+    ok.addEventListener("click", () => respond({ ok: true, value: input ? input.value : null }));
+    buttons.append(ok);
+    box.append(buttons);
+    root.append(box);
+    (input || ok).focus();
+    if (input) input.select();
+  }
+}
+
+document.addEventListener("keydown", (e) => {
+  if (!current) return;
+  if (e.key === "Escape") { e.preventDefault(); respond({ ok: false }); return; }
+  if (current.kind === "select" || current.kind === "menu") {
+    if (e.key === "ArrowDown") { e.preventDefault(); highlight(Math.min(rows.length - 1, selected + 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); highlight(Math.max(0, selected - 1)); }
+    else if (e.key === "Enter" && rows[selected]) { e.preventDefault(); respond({ ok: true, choice: rows[selected].choice }); }
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    const input = document.querySelector(".dialog input");
+    respond({ ok: true, value: input ? input.value : null });
+  }
+});
+
+window.arara = { show };
+fetch("arara://ui/cmd?t=" + TOKEN + "&c=" + encodeURIComponent(JSON.stringify({ cmd: "popup-ready" })));
+</script>
+</body>
+</html>
