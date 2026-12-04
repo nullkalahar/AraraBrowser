@@ -348,6 +348,18 @@ fn main() {
     if let Some(first) = raw.next() {
         if first == "--content-process" {
             let token = raw.next().expect("token do processo de conteúdo ausente");
+            // Antes de executar qualquer conteúdo da web: entra na sandbox.
+            match arara_sandbox::enter_content_sandbox() {
+                Ok(()) => {},
+                Err(arara_sandbox::SandboxError::Unsupported) => {
+                    eprintln!("Arara: aviso: processo de conteúdo sem sandbox nesta plataforma");
+                },
+                Err(e) => {
+                    // Falha fechada: nunca rodar conteúdo da web sem a sandbox prevista.
+                    eprintln!("Arara: {e}");
+                    std::process::exit(1);
+                },
+            }
             servo::run_content_process(token);
             return;
         }

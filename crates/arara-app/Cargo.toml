@@ -13,6 +13,7 @@ path = "src/main.rs"
 arara-core.workspace = true
 arara-net.workspace = true
 arara-privacy.workspace = true
+arara-sandbox = { path = "../arara-sandbox" }
 arara-storage.workspace = true
 # Todo acesso ao motor passa pelo arara-engine.
 servo = { path = "../arara-engine", package = "arara-engine" }

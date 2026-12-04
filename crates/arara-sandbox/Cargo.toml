@@ -1,0 +1,12 @@
+[package]
+name = "arara-sandbox"
+description = "Sandbox dos processos de conteúdo por sistema operacional"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[lints.rust]
+# Único crate com FFI de sistema; todo `unsafe` aqui tem comentário SAFETY.
+unsafe_code = "allow"

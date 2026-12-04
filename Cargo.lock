@@ -321,6 +321,7 @@ dependencies = [
  "arara-engine",
  "arara-net",
  "arara-privacy",
+ "arara-sandbox",
  "arara-storage",
  "euclid",
  "getrandom 0.3.4",
@@ -376,6 +377,10 @@ dependencies = [
  "ureq",
  "url",
 ]
+
+[[package]]
+name = "arara-sandbox"
+version = "0.1.0"
 
 [[package]]
 name = "arara-storage"

@@ -11,3 +11,4 @@ Um ADR aceito não é editado: se a decisão mudar, escreva outro que o substitu
 | [0004](0004-multiprocesso-por-padrao.md) | Multiprocesso ligado por padrão | Aceito |
 | [0005](0005-sqlite-para-dados-do-perfil.md) | SQLite para histórico e favoritos | Aceito |
 | [0006](0006-ambiente-no-volume-do-projeto.md) | Toolchain e caches no volume do projeto | Aceito |
+| [0007](0007-sandbox-do-processo-de-conteudo.md) | Sandbox Seatbelt no processo de conteúdo | Aceito |
