@@ -151,7 +151,7 @@ impl App {
 
         // Proteção.
         let lists_dir = profile.dir.join("filter-lists");
-        let mut shield = Shield::new(Some(&lists_dir));
+        let mut shield = Shield::builtin();
         shield.set_enabled(settings.shield_enabled);
         shield.set_disabled_sites(settings.shield_disabled_sites.iter().cloned());
         tracing::info!("proteção com {} regras (ativa: {})", shield.rule_count(), shield.enabled());
@@ -160,6 +160,29 @@ impl App {
         let restore_session = !args.no_restore && settings.restore_session;
         let settings = Arc::new(Mutex::new(settings));
         let blocked_total = Arc::new(AtomicU64::new(0));
+
+        // Listas completas: carregadas e atualizadas em segundo plano.
+        let (bg_tx, bg_rx) = mpsc::channel();
+        {
+            let proxy = proxy.clone();
+            let dir = lists_dir.clone();
+            std::thread::Builder::new()
+                .name("filter-lists".into())
+                .spawn(move || {
+                    let send = |shield: Shield| {
+                        tracing::info!("bloqueador completo pronto: {} regras", shield.rule_count());
+                        let _ = bg_tx.send(browser::Background::Shield(shield));
+                        let _ = proxy.send_event(Wake::Engine);
+                    };
+                    if dir.is_dir() {
+                        send(Shield::new(Some(&dir)));
+                    }
+                    if arara_privacy::lists::update_all(&dir) {
+                        send(Shield::new(Some(&dir)));
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+        }
 
         // Canal UI → núcleo.
         let (ui_tx, ui_rx) = mpsc::channel();
@@ -251,7 +274,7 @@ impl App {
             }),
         };
         let shared = browser::Shared { store, shield, engines, settings, settings_path, blocked_total };
-        Ok(Browser::new(window, servo, window_ctx, config, shared, ui_rx))
+        Ok(Browser::new(window, servo, window_ctx, config, shared, ui_rx, bg_rx))
     }
 }
 

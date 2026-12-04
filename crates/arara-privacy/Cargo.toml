@@ -6,9 +6,15 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-adblock = "0.13"
+# Sem "single-thread": o motor é construído em segundo plano e enviado à thread principal.
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 url.workspace = true
 arara-net.workspace = true
+tracing.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier", "gzip"] }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

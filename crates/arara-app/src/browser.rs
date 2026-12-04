@@ -47,6 +47,12 @@ pub struct BrowserConfig {
     pub screenshot: Option<(std::path::PathBuf, std::time::Instant, bool)>,
 }
 
+/// Resultados de trabalho feito em segundo plano.
+pub enum Background {
+    /// Novo bloqueador (listas completas carregadas ou atualizadas).
+    Shield(Shield),
+}
+
 /// Estado compartilhado criado na inicialização.
 pub struct Shared {
     pub store: Store,
@@ -83,6 +89,7 @@ pub struct Browser {
     content_delegate: Rc<ContentDelegate>,
     events: EventQueue,
     ui_messages: Receiver<UiMessage>,
+    background: Receiver<Background>,
 
     profile: Profile,
     store: Store,
@@ -110,6 +117,7 @@ impl Browser {
         config: BrowserConfig,
         shared: Shared,
         ui_messages: Receiver<UiMessage>,
+        background: Receiver<Background>,
     ) -> Self {
         let Shared { store, shield, engines, settings, settings_path, blocked_total } = shared;
         let size = window.inner_size();
@@ -174,6 +182,7 @@ impl Browser {
             content_delegate,
             events,
             ui_messages,
+            background,
             profile: config.profile,
             store,
             shield,
@@ -587,6 +596,15 @@ impl Browser {
         }
         while let Ok(msg) = self.ui_messages.try_recv() {
             self.handle_ui_message(msg);
+        }
+        while let Ok(Background::Shield(mut shield)) = self.background.try_recv() {
+            // Mantém as escolhas do usuário ao trocar o motor de filtros.
+            {
+                let current = self.shield.borrow();
+                shield.set_enabled(current.enabled());
+                shield.set_disabled_sites(current.disabled_sites());
+            }
+            *self.shield.borrow_mut() = shield;
         }
         if self.ui_dirty && self.ui_ready {
             self.push_ui_state();

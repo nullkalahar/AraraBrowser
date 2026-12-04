@@ -5,6 +5,8 @@
 //! embutida (funciona offline desde a primeira execução) e carrega listas
 //! completas do diretório do perfil, atualizadas em segundo plano.
 
+pub mod lists;
+
 use std::path::Path;
 
 use adblock::Engine;
@@ -66,6 +68,12 @@ const TRACKING_PARAMS: &[&str] = &[
     "igshid", "yclid", "_hsenc", "_hsmi", "twclid", "ttclid", "li_fat_id",
 ];
 
+/// Garante em tempo de compilação que o bloqueador pode ir entre threads.
+const _: fn() = || {
+    fn assert_send<T: Send>() {}
+    assert_send::<Shield>();
+};
+
 pub struct Shield {
     engine: Engine,
     enabled: bool,
@@ -75,6 +83,11 @@ pub struct Shield {
 }
 
 impl Shield {
+    /// Só a lista embutida: instantâneo, usado enquanto as listas completas carregam.
+    pub fn builtin() -> Self {
+        Self::from_lists([BUILTIN_RULES])
+    }
+
     /// Cria o bloqueador com a lista embutida mais as listas `.txt` em `lists_dir`.
     pub fn new(lists_dir: Option<&Path>) -> Self {
         let mut lists = vec![BUILTIN_RULES.to_owned()];
