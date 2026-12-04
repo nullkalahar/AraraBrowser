@@ -64,3 +64,24 @@ li.download {
 li.download > div:first-child { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
 li.download .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 li.download progress { width: 100%; height: 6px; }
+
+/* Inspetor (arara://inspect) */
+.inspect { max-width: none; }
+.inspect details { margin: 12px 0; }
+.inspect summary { font-weight: 600; cursor: pointer; }
+.inspect .dom { font: 12px ui-monospace, Menlo, Consolas, monospace; background: #fff; border: 1px solid #e1e4ea; border-radius: 8px; padding: 8px; overflow: auto; max-height: 60vh; }
+.inspect .dom details { margin: 0; }
+.inspect .dom summary { font-weight: normal; }
+.inspect .kids { padding-left: 16px; border-left: 1px solid #eef0f4; }
+.inspect .tg { color: #881280; }
+.inspect .an { color: #994500; }
+.inspect .av { color: #1a1aa6; }
+.inspect .txt { color: #333; }
+.inspect .cmt { color: #236e25; }
+.inspect .console { font: 12px ui-monospace, Menlo, Consolas, monospace; }
+.inspect .c { padding: 3px 6px; border-bottom: 1px solid #f0f1f4; white-space: pre-wrap; }
+.inspect .c.erro { background: #fdecec; color: #a4161a; }
+.inspect .c.aviso { background: #fff7e0; color: #7a5600; }
+.inspect .net { font: 12px ui-monospace, Menlo, Consolas, monospace; width: 100%; border-collapse: collapse; }
+.inspect .net td, .inspect .net th { padding: 3px 6px; border-bottom: 1px solid #f0f1f4; text-align: left; word-break: break-all; }
+.inspect .net tr.blk { color: #a4161a; }

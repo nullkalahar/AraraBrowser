@@ -1,6 +1,12 @@
-# Ferramentas de desenvolvedor: F12 abre arara://devtools e libera a conexão.
+# Ferramentas de desenvolvedor: F12 abre o inspetor embutido da aba atual
+# (elementos, console, rede) e libera a conexão do depurador remoto.
+wait 3
+navigate data:text/html;charset=utf-8,<title>Teste</title><h1 id=t class=a>Inspetor</h1><script>console.error("erro-de-teste")</script>
 wait 3
 command {"cmd":"toggle-dev-tools"}
+wait 3
+screenshot target/e2e/inspector.png
+navigate arara://devtools/
 wait 2
 screenshot target/e2e/devtools.png
 quit

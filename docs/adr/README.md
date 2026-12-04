@@ -20,3 +20,4 @@ Um ADR aceito não é editado: se a decisão mudar, escreva outro que o substitu
 | [0013](0013-relatorios-e-servidor-de-lancamentos.md) | Envio de relatórios e servidor de lançamentos | Aceito |
 | [0014](0014-instalacao-silenciosa.md) | Instalação silenciosa das atualizações | Aceito |
 | [0015](0015-webdriver.md) | WebDriver para automação | Aceito |
+| [0016](0016-inspetor-embutido.md) | Inspetor embutido (F12) | Aceito |

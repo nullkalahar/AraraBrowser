@@ -88,6 +88,7 @@ pub struct Shared {
     pub downloads: arara_download::Manager,
     /// Ligado pelo gerenciador quando algum download muda.
     pub downloads_changed: Arc<std::sync::atomic::AtomicBool>,
+    pub inspector: Arc<crate::inspector::Inspector>,
 }
 
 // A ordem dos campos é a ordem de destruição e importa: primeiro as webviews,
@@ -145,6 +146,7 @@ pub struct Browser {
     quit_requested: bool,
     screenshot: Option<(std::path::PathBuf, std::time::Instant, bool)>,
     webdriver: Option<crate::webdriver::WebDriverState>,
+    inspector: Arc<crate::inspector::Inspector>,
 }
 
 impl Browser {
@@ -168,6 +170,7 @@ impl Browser {
             devtools,
             downloads,
             downloads_changed,
+            inspector,
         } = shared;
         let size = window.inner_size();
         let hidpi = window.scale_factor() as f32;
@@ -215,6 +218,7 @@ impl Browser {
             blocked_total,
             settings: settings.clone(),
             me: RefCell::new(Weak::new()),
+            inspector: inspector.clone(),
         });
         *content_delegate.me.borrow_mut() = Rc::downgrade(&content_delegate);
 
@@ -261,6 +265,7 @@ impl Browser {
             quit_requested: false,
             screenshot: config.screenshot,
             webdriver: config.webdriver,
+            inspector,
         };
         browser.apply_settings();
         browser.open_initial_tabs(config.initial_urls, config.restore_session);
@@ -631,10 +636,21 @@ impl Browser {
             },
             Command::Find => self.open_find(),
             Command::ToggleDevTools => {
-                // Libera a conexão por alguns minutos e mostra como conectar.
+                // Inspetor embutido da aba atual. Também libera, por alguns
+                // minutos, a conexão do depurador remoto (`arara://devtools`).
                 self.devtools.arm();
-                self.open_tab(Url::parse("arara://devtools/").ok(), true);
+                let inspecting_inspector = self
+                    .active_webview()
+                    .and_then(WebView::url)
+                    .is_some_and(|u| u.scheme() == "arara" && u.host_str() == Some("inspect"));
+                if !inspecting_inspector && let Some(webview) = self.active_webview().cloned() {
+                    let url = webview.url().map(|u| u.to_string()).unwrap_or_default();
+                    self.inspector.set_target(webview.id(), url);
+                    self.inspect_snapshot();
+                }
+                self.open_tab(Url::parse("arara://inspect/").ok(), true);
             },
+            Command::InspectRefresh => self.inspect_snapshot(),
             Command::Print => {
                 tracing::info!("comando ainda não suportado pelo motor: {command:?}");
             },
@@ -909,6 +925,7 @@ impl Browser {
                 }
             },
             EngineEvent::Closed(wv) => {
+                self.inspector.closed(wv);
                 if let Some(id) = self.by_webview.get(&wv).copied() {
                     self.close_tab(id);
                 }
@@ -1802,5 +1819,30 @@ impl Browser {
                     })));
             },
         }
+    }
+}
+
+/// Inspetor embutido (ver `inspector.rs`).
+impl Browser {
+    /// Lê a árvore do DOM da aba inspecionada e guarda no inspetor.
+    fn inspect_snapshot(&mut self) {
+        let Some(target) = self.inspector.target() else {
+            return;
+        };
+        let Some(webview) = self.webview_by_id(target) else {
+            return;
+        };
+        let inspector = self.inspector.clone();
+        webview.evaluate_javascript(crate::inspector::DOM_SNAPSHOT_JS, move |result| {
+            let json = match result {
+                Ok(servo::JSValue::String(json)) => json,
+                Ok(_) => "null".to_owned(),
+                Err(e) => {
+                    tracing::debug!("inspetor: não foi possível ler o DOM: {e:?}");
+                    "null".to_owned()
+                },
+            };
+            inspector.set_dom(json);
+        });
     }
 }

@@ -51,6 +51,7 @@ pub struct AraraProtocol {
     devtools: Arc<crate::devtools::DevtoolsState>,
     downloads: arara_download::Manager,
     crash_upload: crate::crash_upload::SharedStatus,
+    inspector: Arc<crate::inspector::Inspector>,
 }
 
 impl AraraProtocol {
@@ -67,6 +68,7 @@ impl AraraProtocol {
         devtools: Arc<crate::devtools::DevtoolsState>,
         downloads: arara_download::Manager,
         crash_upload: crate::crash_upload::SharedStatus,
+        inspector: Arc<crate::inspector::Inspector>,
     ) -> Self {
         AraraProtocol {
             token,
@@ -81,6 +83,7 @@ impl AraraProtocol {
             devtools,
             downloads,
             crash_upload,
+            inspector,
         }
     }
 
@@ -167,6 +170,21 @@ impl AraraProtocol {
             },
             ("bookmarks", _) => Reply::html(self.bookmarks_page()),
             ("devtools", _) => Reply::html(self.devtools_page()),
+            ("inspect", "" | "/") if is_document => {
+                let refresh = format!("arara://inspect/refresh?t={}", self.token);
+                Reply::html(page("Inspetor", &self.inspector.page(&refresh)))
+            },
+            ("inspect", "/refresh") => {
+                if !self.authorized(url) {
+                    return Reply::forbidden();
+                }
+                self.notify(UiMessage::Command(arara_core::Command::InspectRefresh));
+                // A leitura do DOM é assíncrona: volta ao inspetor logo depois.
+                Reply::html(
+                    r#"<!DOCTYPE html><meta http-equiv="refresh" content="1;url=arara://inspect/"><p>Lendo a página…</p>"#
+                        .to_owned(),
+                )
+            },
             ("downloads", "" | "/") if is_document => Reply::html(self.downloads_page()),
             ("downloads", action @ ("/cancel" | "/reveal" | "/clear" | "/folder")) => {
                 if !self.authorized(url) {

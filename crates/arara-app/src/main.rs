@@ -7,6 +7,7 @@ mod browser;
 mod crash_upload;
 mod delegate;
 mod devtools;
+mod inspector;
 mod keys;
 mod popup;
 mod protocol;
@@ -199,6 +200,7 @@ impl App {
         let shield = Rc::new(RefCell::new(shield));
         let engines = SearchEngine::defaults();
         let restore_session = !args.no_restore && settings.restore_session;
+        let inspector = std::sync::Arc::new(inspector::Inspector::default());
         let devtools = devtools::DevtoolsState::new(args.devtools || settings.devtools_enabled);
         let downloads_changed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let downloads = {
@@ -276,6 +278,7 @@ impl App {
                     devtools.clone(),
                     downloads.clone(),
                     crash_upload_status.clone(),
+                    inspector.clone(),
                 ),
             )
             .map_err(|e| format!("{e:?}"))?;
@@ -382,6 +385,7 @@ impl App {
             devtools,
             downloads,
             downloads_changed,
+            inspector,
         };
         Ok(Browser::new(
             window, servo, window_ctx, config, shared, ui_rx, bg_rx,

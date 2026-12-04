@@ -63,6 +63,7 @@ pub struct ContentDelegate {
     pub blocked_total: Arc<AtomicU64>,
     pub settings: Arc<std::sync::Mutex<arara_core::Settings>>,
     pub me: RefCell<Weak<ContentDelegate>>,
+    pub inspector: Arc<crate::inspector::Inspector>,
 }
 
 impl ContentDelegate {
@@ -109,8 +110,10 @@ fn resource_type(destination: &str, main_frame: bool) -> ResourceType {
 impl WebViewDelegate for ContentDelegate {
     /// Erros de JavaScript das páginas, para diagnóstico de compatibilidade
     /// (`ARARA_LOG=arara::console=debug`; só no log local).
-    fn show_console_message(&self, _webview: WebView, level: servo::ConsoleLogLevel, message: String) {
-        if matches!(level, servo::ConsoleLogLevel::Error) {
+    fn show_console_message(&self, webview: WebView, level: servo::ConsoleLogLevel, message: String) {
+        let is_error = matches!(level, servo::ConsoleLogLevel::Error);
+        self.inspector.console(webview.id(), level, &message);
+        if is_error {
             let line: String = message.lines().next().unwrap_or("").chars().take(300).collect();
             tracing::debug!(target: "arara::console", "erro de página: {line}");
         }
@@ -238,6 +241,9 @@ impl WebViewDelegate for ContentDelegate {
         let destination = format!("{:?}", request.destination);
         let kind = resource_type(&destination, request.is_for_main_frame);
         if kind == ResourceType::Document {
+            let blocked_nav = self.shield.borrow().check_navigation(&url).is_some();
+            self.inspector
+                .request(webview.id(), url.as_str(), "Document", blocked_nav, true);
             // Documento de topo: toda carga passa aqui, inclusive as iniciadas
             // pela omnibox e os redirecionamentos do servidor, que não passam
             // por `request_navigation`.
@@ -285,6 +291,13 @@ impl WebViewDelegate for ContentDelegate {
         }
         let page = webview.url();
         let decision = self.shield.borrow().check(&url, page.as_ref(), kind);
+        self.inspector.request(
+            webview.id(),
+            url.as_str(),
+            &format!("{kind:?}"),
+            matches!(decision, Decision::Block { .. }),
+            false,
+        );
         if let Decision::Block { .. } = decision {
             tracing::debug!("bloqueado: {url}");
             self.blocked_total.fetch_add(1, Ordering::Relaxed);

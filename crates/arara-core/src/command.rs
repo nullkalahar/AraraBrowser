@@ -35,6 +35,8 @@ pub enum Command {
     ShowSettings,
     ShowAbout,
     ToggleDevTools,
+    /// Relê a árvore do DOM da aba inspecionada (`arara://inspect`).
+    InspectRefresh,
     Print,
     Quit,
 }
