@@ -22,7 +22,7 @@ As 127 foram classificadas **sem abrir o navegador**: baixando o HTML da página
 ## O que isso significa
 
 - **Bloqueio de propósito (32):** domínios de publicidade, rastreamento e conteúdo adulto nas listas do AraraShield. Não é falha de compatibilidade; o painel deveria contá-los à parte.
-- **Falsos positivos prováveis nas listas:** `t.co` (encurtador do X/Twitter: quebra todo link compartilhado), `imgur.com` e `otto.de` (varejista alemão) são sites de uso comum. Precisam de revisão nas listas do AraraShield ou de uma exceção para navegação direta.
+- **Falsos positivos prováveis nas listas:** `t.co` (encurtador do X/Twitter: quebra todo link compartilhado), `imgur.com` e `otto.de` (varejista alemão) são sites de uso comum. **Resolvido:** entraram em `NEVER_BLOCK` (`arara-shield/src/lib.rs`), exceção que vale contra qualquer lista, mas não contra o bloqueio do próprio usuário.
 - **Servidor recusa ou página inexistente (~28):** captcha/403, desafio do Cloudflare, 404, 400, 503. Em parte é reação à automação; precisam de conferência manual num navegador comum antes de contar contra o Servo.
 - **Falhas do motor (~67):** páginas que entregam conteúdo no HTML (46) mas ficam em branco, apps só em JS (15) e HTML quase vazio (6). É aqui que está o trabalho de compatibilidade do Servo.
 

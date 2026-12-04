@@ -380,6 +380,16 @@ const CORE_ADULT: &[&str] = &[
     "doppiocdn.com",
 ];
 
+/// Falsos positivos das listas externas: sites de uso comum que nunca são
+/// bloqueados pelas listas (a lista "sempre bloquear" do usuário ainda vale).
+/// Achados na triagem do Tranco (`docs/compat-triagem.md`).
+const NEVER_BLOCK: &[&str] = &[
+    // Encurtador do X/Twitter: bloquear quebra todo link compartilhado.
+    "t.co",
+    "imgur.com",
+    "otto.de",
+];
+
 /// Entradas de hosts que não são domínios bloqueados.
 const HOSTS_NOISE: &[&str] = &[
     "localhost",
@@ -544,6 +554,9 @@ impl DomainShield {
                 category: Category::UserBlocked,
                 rule,
             });
+        }
+        if suffixes(&host).any(|s| NEVER_BLOCK.contains(&s)) {
+            return None;
         }
         let tld = host.rsplit('.').next().unwrap_or("");
         if self.categories.adult {
@@ -719,6 +732,22 @@ mod tests {
         let b = s.check_host("sub.meu-bloqueio.test").unwrap();
         assert_eq!(b.category, Category::UserBlocked);
         assert_eq!(b.rule, "meu-bloqueio.test");
+    }
+
+    #[test]
+    fn common_sites_are_never_blocked_by_lists() {
+        let mut s = DomainShield::builtin();
+        s.add_list(
+            "0.0.0.0 t.co\n0.0.0.0 i.imgur.com\n0.0.0.0 otto.de\n0.0.0.0 ads.test\n",
+            ListKind::Ads,
+        );
+        for host in ["t.co", "i.imgur.com", "www.otto.de"] {
+            assert!(s.check_host(host).is_none(), "{host}");
+        }
+        assert!(s.check_host("ads.test").is_some());
+        // O usuário ainda pode bloquear de propósito.
+        s.set_user_lists([], ["t.co".into()]);
+        assert_eq!(s.check_host("t.co").unwrap().category, Category::UserBlocked);
     }
 
     #[test]

@@ -109,7 +109,10 @@ pub fn classify(input: &str, engines: &[SearchEngine]) -> Option<OmniboxInput> {
 }
 
 fn as_url(input: &str) -> Option<Url> {
-    if input.contains(char::is_whitespace) {
+    // `data:` pode ter espaços no conteúdo (`<h1 id=a class=b>`); nos
+    // demais, espaço significa busca.
+    let is_data = input.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("data:"));
+    if input.contains(char::is_whitespace) && !is_data {
         return None;
     }
 
@@ -187,6 +190,10 @@ mod tests {
         assert_url("http://exemplo.com", "http://exemplo.com/");
         assert_url("arara://history", "arara://history");
         assert_url("about:blank", "about:blank");
+        match go("data:text/html,<h1 id=a class=b>oi</h1>") {
+            Some(OmniboxInput::Url(u)) => assert_eq!(u.scheme(), "data"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -223,3 +230,4 @@ mod tests {
         assert_eq!(go("   "), None);
     }
 }
+

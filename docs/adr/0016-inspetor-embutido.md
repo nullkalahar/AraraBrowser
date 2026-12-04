@@ -32,8 +32,11 @@ de interface.
   texto, comentários, nós cortados), níveis do console, página sem aba alvo.
 - Compila sem avisos novos.
 - `tests/e2e/devtools.arara` abre uma página com `console.error`, aperta F12
-  e captura o inspetor. Roda no E2E do CI. Não foi rodado no Mac de
-  desenvolvimento, para não abrir janelas na máquina do usuário.
+  e captura o inspetor. Roda no E2E do CI. Rodado uma vez no Mac em
+  04/12/2026, com autorização do usuário: a captura mostra a árvore com
+  layout, `erro-de-teste` no console e a requisição do documento na rede.
+  A primeira tentativa revelou um defeito na barra: URLs `data:` com espaço
+  viravam busca. Corrigido em `arara-net/src/omnibox.rs`, com teste.
 
 ## Falta
 - Todos os estilos computados de um elemento e edição de atributos.
