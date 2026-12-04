@@ -63,6 +63,9 @@ pub fn apply_shield_settings(shield: &mut Shield, s: &Settings) {
     domains.set_user_lists(s.shield_allow.iter().cloned(), s.shield_deny.iter().cloned());
 }
 
+/// Script de localizar na página (ver `ui/find.js`).
+const FIND_JS: &str = include_str!("../ui/find.js");
+
 pub enum Background {
     /// Novo bloqueador (listas completas carregadas ou atualizadas).
     Shield(Shield),
@@ -446,6 +449,48 @@ impl Browser {
         self.mark_changed();
     }
 
+    /// Abre a barra de localizar na interface (Cmd/Ctrl+F).
+    fn open_find(&mut self) {
+        self.ui_focused = true;
+        if let Some(webview) = self.active_webview() {
+            webview.set_focused(false);
+        }
+        self.ui_webview.set_focused(true);
+        if self.ui_ready {
+            self.ui_webview
+                .evaluate_javascript("window.arara && arara.openFind()", |_| {});
+        }
+    }
+
+    /// Executa a busca na aba ativa e devolve "atual/total" à barra.
+    /// `query` `None` limpa os destaques.
+    fn find_in_page(&mut self, query: Option<String>, dir: i32) {
+        let Some(webview) = self.active_webview() else {
+            return;
+        };
+        let query = query.map_or_else(
+            || "null".to_owned(),
+            |q| serde_json::to_string(&q).unwrap_or_default(),
+        );
+        let script = format!("({FIND_JS})({query}, {})", dir.signum());
+        // O callback roda com o avaliador de JS do Servo emprestado: chamar
+        // `evaluate_javascript` de novo ali entra em pânico. Só enfileiramos.
+        let events = self.events.clone();
+        let window = self.window.clone();
+        webview.evaluate_javascript(script, move |result| {
+            let text = match result {
+                Ok(servo::JSValue::String(s)) => s,
+                Ok(_) => "0/0".to_owned(),
+                Err(e) => {
+                    tracing::debug!("localizar: {e:?}");
+                    "0/0".to_owned()
+                },
+            };
+            events.borrow_mut().push_back(EngineEvent::FindResult(text));
+            window.request_redraw();
+        });
+    }
+
     fn focus_location(&mut self) {
         self.ui_focused = true;
         if let Some(webview) = self.active_webview() {
@@ -566,7 +611,8 @@ impl Browser {
             Command::ShowDownloads => {
                 tracing::info!("downloads ainda não são suportados pelo Servo 0.8");
             },
-            Command::Find | Command::Print | Command::ToggleDevTools => {
+            Command::Find => self.open_find(),
+            Command::Print | Command::ToggleDevTools => {
                 tracing::info!("comando ainda não suportado pelo motor: {command:?}");
             },
             Command::Quit => self.quit_requested = true,
@@ -681,6 +727,11 @@ impl Browser {
 
     fn handle_engine_event(&mut self, event: EngineEvent) {
         match event {
+            EngineEvent::FindResult(text) => {
+                let json = serde_json::to_string(&text).unwrap_or_else(|_| "\"0/0\"".into());
+                self.ui_webview
+                    .evaluate_javascript(format!("window.arara && arara.findResult({json})"), |_| {});
+            },
             EngineEvent::UiLoaded => {
                 self.set_ui_ready();
                 self.ui_dirty = true;
@@ -867,6 +918,11 @@ impl Browser {
                     }
                 },
                 UiAction::ShowMenu { right } => self.show_app_menu(right),
+                UiAction::FindQuery { query, dir } => self.find_in_page(Some(query), dir),
+                UiAction::FindClose => {
+                    self.find_in_page(None, 1);
+                    self.focus_content();
+                },
             },
         }
         self.window.request_redraw();
@@ -1197,6 +1253,28 @@ impl Browser {
                 self.mouse_input(ElementState::Released, winit::event::MouseButton::Left);
             },
             Step::Command(command) => self.execute(command),
+            // Digitação sintética no campo com foco da interface: a mesma
+            // sequência de eventos que o usuário produziria (input / keydown).
+            Step::Type(text) => {
+                let text = serde_json::to_string(&text).unwrap_or_default();
+                self.ui_webview.evaluate_javascript(
+                    format!(
+                        "(e => {{ if (e && 'value' in e) {{ e.value += {text}; \
+                         e.dispatchEvent(new Event('input')); }} }})(document.activeElement)"
+                    ),
+                    |_| {},
+                );
+            },
+            Step::Key { key, shift } => {
+                let key = serde_json::to_string(&key).unwrap_or_default();
+                self.ui_webview.evaluate_javascript(
+                    format!(
+                        "document.activeElement && document.activeElement.dispatchEvent(\
+                         new KeyboardEvent('keydown', {{ key: {key}, shiftKey: {shift}, bubbles: true, cancelable: true }}))"
+                    ),
+                    |_| {},
+                );
+            },
             Step::Screenshot(path) => {
                 self.screenshot = Some((path, std::time::Instant::now(), false));
             },

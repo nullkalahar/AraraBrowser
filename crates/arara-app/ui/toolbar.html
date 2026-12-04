@@ -94,8 +94,21 @@
   }
   #shield.off { opacity: 0.45; }
   #star.on { color: #e0a100; }
+  #find {
+    display: none; align-items: center; gap: 6px; height: 40px; padding: 0 12px;
+    background: var(--bar); border-bottom: 1px solid var(--border);
+  }
+  #find.open { display: flex; }
+  #find-q {
+    width: 280px; height: 28px; padding: 0 10px; border-radius: 14px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); font: inherit; outline: none; user-select: text;
+  }
+  #find-q:focus { border-color: var(--accent-2); background: #fff; }
+  #find-q.none { border-color: var(--accent); }
+  #find-count { min-width: 56px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #find .btn { width: 28px; height: 28px; font-size: 14px; }
   body.private { --bg: #2b2540; --bar: #3a3254; --tab: #352e4c; --tab-hover: #423a5c; --text: #f2eefb; --muted: #b7aed0; --border: #4b4266; }
-  body.private #url:focus { background: #2b2540; }
+  body.private #url:focus, body.private #find-q:focus { background: #2b2540; }
   body.private #suggest { background: #3a3254; }
   body.private .sg.sel, body.private .sg:hover { background: #4b4266; }
 </style>
@@ -114,6 +127,13 @@
     <button class="btn" id="star" title="Favoritar (⌘D)">&#9734;</button>
     <button class="btn" id="shield" title="Proteção contra rastreadores"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2.5 4 5.5v6c0 5 3.4 8.8 8 10 4.6-1.2 8-5 8-10v-6z"/></svg><span class="count" hidden></span></button>
     <button class="btn" id="menu" title="Menu">&#9776;</button>
+  </div>
+  <div id="find">
+    <input id="find-q" spellcheck="false" autocomplete="off" placeholder="Localizar na página">
+    <span id="find-count"></span>
+    <button class="btn" id="find-prev" title="Anterior (Shift+Enter)">&#8593;</button>
+    <button class="btn" id="find-next" title="Próxima (Enter)">&#8595;</button>
+    <button class="btn" id="find-close" title="Fechar (Esc)">&#10005;</button>
   </div>
 <script>
 "use strict";
@@ -191,15 +211,54 @@ function focusLocation() {
   if (u.value) u.select();
 }
 
-function setHeight(open) {
-  const extra = open ? $("suggest").offsetHeight + 8 : 0;
+function setHeight() {
+  const suggestOpen = $("suggest").classList.contains("open");
+  const extra = (suggestOpen ? $("suggest").offsetHeight + 8 : 0) + (findOpen ? 40 : 0);
   send({ cmd: "ui-height", px: BASE_HEIGHT + extra });
 }
+
+// Localizar na página.
+let findOpen = false;
+function openFind() {
+  if (!findOpen) {
+    findOpen = true;
+    $("find").classList.add("open");
+    setHeight();
+  }
+  const q = $("find-q");
+  q.focus();
+  q.select();
+  if (q.value) send({ cmd: "find-query", query: q.value, dir: 1 });
+}
+function closeFind() {
+  if (!findOpen) return;
+  findOpen = false;
+  $("find").classList.remove("open");
+  $("find-count").textContent = "";
+  $("find-q").classList.remove("none");
+  setHeight();
+  send({ cmd: "find-close" });
+}
+function findResult(text) {
+  const q = $("find-q").value;
+  $("find-count").textContent = q ? text.replace("/", " de ") : "";
+  $("find-q").classList.toggle("none", !!q && text.startsWith("0/"));
+}
+const findQ = $("find-q");
+findQ.addEventListener("input", () => send({ cmd: "find-query", query: findQ.value, dir: 1 }));
+findQ.addEventListener("focus", () => send({ cmd: "ui-focus" }));
+findQ.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); send({ cmd: "find-query", query: findQ.value, dir: e.shiftKey ? -1 : 1 }); }
+  else if (e.key === "Escape") { e.preventDefault(); closeFind(); }
+});
+$("find-next").addEventListener("click", () => send({ cmd: "find-query", query: findQ.value, dir: 1 }));
+$("find-prev").addEventListener("click", () => send({ cmd: "find-query", query: findQ.value, dir: -1 }));
+$("find-close").addEventListener("click", closeFind);
 
 function closeSuggest() {
   if ($("suggest").classList.contains("open")) {
     $("suggest").classList.remove("open");
-    setHeight(false);
+    setHeight();
   }
   suggestions = [];
   selected = -1;
@@ -218,7 +277,7 @@ function showSuggest() {
   });
   const open = suggestions.length > 0;
   box.classList.toggle("open", open);
-  setHeight(open);
+  setHeight();
 }
 
 let suggestSeq = 0;
@@ -279,7 +338,7 @@ $("menu").addEventListener("click", () => {
   send({ cmd: "show-menu", right: r.right });
 });
 
-window.arara = { render, focusLocation };
+window.arara = { render, focusLocation, openFind, findResult };
 send({ cmd: "ui-ready" });
 </script>
 </body>

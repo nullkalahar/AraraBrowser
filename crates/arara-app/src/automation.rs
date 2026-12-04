@@ -10,6 +10,8 @@
 //! click 640 120
 //! move 300 200
 //! command {"cmd":"new-tab"}
+//! type texto digitado       # no campo com foco da interface (omnibox, localizar)
+//! key Enter                 # tecla no campo com foco da interface
 //! screenshot saida.png
 //! quit
 //! ```
@@ -22,9 +24,22 @@ use arara_core::Command;
 pub enum Step {
     Wait(f64),
     Navigate(String),
-    Click { x: f64, y: f64 },
-    Move { x: f64, y: f64 },
+    Click {
+        x: f64,
+        y: f64,
+    },
+    Move {
+        x: f64,
+        y: f64,
+    },
     Command(Command),
+    /// Texto digitado no campo da interface que tem o foco.
+    Type(String),
+    /// Tecla (nome DOM: `Enter`, `Escape`…) no campo da interface com foco.
+    Key {
+        key: String,
+        shift: bool,
+    },
     Screenshot(PathBuf),
     Quit,
 }
@@ -59,6 +74,17 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
             },
             "command" => Step::Command(serde_json::from_str(rest).map_err(|e| err(&e.to_string()))?),
             "screenshot" if !rest.is_empty() => Step::Screenshot(PathBuf::from(rest)),
+            "type" if !rest.is_empty() => Step::Type(rest.to_owned()),
+            "key" if !rest.is_empty() => match rest.strip_prefix("Shift+") {
+                Some(k) => Step::Key {
+                    key: k.to_owned(),
+                    shift: true,
+                },
+                None => Step::Key {
+                    key: rest.to_owned(),
+                    shift: false,
+                },
+            },
             "quit" => Step::Quit,
             _ => return Err(err("passo desconhecido")),
         };
@@ -75,7 +101,7 @@ mod tests {
     fn parses_all_steps() {
         let steps = parse(
             "# roteiro\nwait 1.5\nnavigate exemplo.com\nclick 10 20 # botão\nmove 1 2\n\
-             command {\"cmd\":\"new-tab\"}\nscreenshot a.png\nquit\n",
+             command {\"cmd\":\"new-tab\"}\nscreenshot a.png\ntype olá mundo\nkey Shift+Enter\nquit\n",
         )
         .unwrap();
         assert_eq!(
@@ -87,6 +113,11 @@ mod tests {
                 Step::Move { x: 1.0, y: 2.0 },
                 Step::Command(Command::NewTab),
                 Step::Screenshot("a.png".into()),
+                Step::Type("olá mundo".into()),
+                Step::Key {
+                    key: "Enter".into(),
+                    shift: true
+                },
                 Step::Quit,
             ]
         );

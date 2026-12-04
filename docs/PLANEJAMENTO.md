@@ -330,7 +330,7 @@ contribuir upstream ou manter patches via `[patch.crates-io]` (ADR 0001).
 ## 12. Próximos passos
 
 1. Sandbox estágio 2 no macOS (`deny default`), seccomp no Linux, AppContainer no Windows.
-2. Downloads e "localizar na página" (exigem trabalho no Servo).
+2. Downloads (exigem trabalho no Servo). Localizar na página já funciona (via script na página; busca nativa no motor ainda seria melhor).
 3. Painel de compatibilidade: ampliar para o top-1.000 e integrar o WPT.
 4. Servidor de lançamentos, chave de produção offline e instalação silenciosa; envio de relatórios de travamento com consentimento.
 5. Empacotamento Windows (MSIX) e Linux (Flatpak).

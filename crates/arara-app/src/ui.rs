@@ -50,6 +50,14 @@ pub enum UiAction {
     },
     /// A webview de pop-ups terminou de carregar.
     PopupReady,
+    /// Localizar na página: `dir` 1 avança, -1 volta (mesma consulta) ou recomeça (consulta nova).
+    FindQuery {
+        query: String,
+        #[serde(default = "one")]
+        dir: i32,
+    },
+    /// Fechar a barra de localizar e limpar os destaques.
+    FindClose,
     /// Resposta a um pop-up (`<select>`, menu de contexto ou diálogo).
     ControlResponse {
         ok: bool,
@@ -132,4 +140,8 @@ mod tests {
         assert!(json.contains(r#""canBack":true"#));
         assert!(json.contains(r#""displayUrl":"""#));
     }
+}
+
+fn one() -> i32 {
+    1
 }

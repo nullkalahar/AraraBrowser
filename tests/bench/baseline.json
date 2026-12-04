@@ -1,0 +1,27 @@
+{
+  "carga_ms:tests/bench/page.html": {
+    "median": 95,
+    "p90": 96,
+    "n": 7
+  },
+  "carga_ms:tests/pages/dialog.html": {
+    "median": 76,
+    "p90": 77,
+    "n": 7
+  },
+  "carga_ms:tests/pages/select.html": {
+    "median": 57,
+    "p90": 58,
+    "n": 7
+  },
+  "carga_ms:tests/pages/webgl.html": {
+    "median": 85,
+    "p90": 88,
+    "n": 7
+  },
+  "interface_pronta_ms": {
+    "median": 123.5,
+    "p90": 141,
+    "n": 28
+  }
+}

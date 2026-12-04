@@ -38,6 +38,8 @@ pub enum EngineEvent {
     Redirect(WebViewId, Url),
     UiLoaded,
     ShowControl(WebViewId, servo::EmbedderControl),
+    /// Resultado de "localizar na página" ("atual/total").
+    FindResult(String),
     HideControl(servo::EmbedderControlId),
 }
 

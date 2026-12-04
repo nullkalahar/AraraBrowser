@@ -1,0 +1,21 @@
+# Localizar na página: Cmd+F, digitar, Enter avança, Shift+Enter volta, Esc fecha.
+wait 3
+navigate @/tests/pages/find.html
+wait 2
+command {"cmd":"find"}
+wait 1
+type arara
+wait 1
+key Enter
+key Enter
+wait 1
+screenshot target/e2e/find-open.png
+key Shift+Enter
+key Shift+Enter
+key Shift+Enter
+wait 1
+screenshot target/e2e/find-last.png
+key Escape
+wait 1
+screenshot target/e2e/find-closed.png
+quit
