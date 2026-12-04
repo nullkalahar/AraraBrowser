@@ -383,6 +383,10 @@ dependencies = [
 [[package]]
 name = "arara-sandbox"
 version = "0.1.0"
+dependencies = [
+ "libc",
+ "seccompiler",
+]
 
 [[package]]
 name = "arara-shield"
@@ -414,7 +418,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
- "tracing",
  "ureq",
 ]
 
@@ -6159,6 +6162,15 @@ dependencies = [
  "hybrid-array",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "seccompiler"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4ae55de56877481d112a559bbc12667635fdaf5e005712fd4e2b2fa50ffc884"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

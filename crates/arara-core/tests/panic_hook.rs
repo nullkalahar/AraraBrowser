@@ -24,4 +24,16 @@ fn panic_writes_browser_report() {
         r.reason
     );
     assert!(r.backtrace.as_deref().is_some_and(|b| !b.is_empty()));
+    assert!(!r.during_shutdown);
+
+    // Depois de marcar o fechamento, os relatórios saem sinalizados.
+    arara_core::crash::mark_shutdown();
+    let _ = std::thread::spawn(|| panic!("ao fechar")).join();
+    let reports = store.list();
+    assert_eq!(reports.len(), 2);
+    assert!(
+        reports
+            .iter()
+            .any(|r| r.during_shutdown && r.reason.contains("ao fechar"))
+    );
 }

@@ -80,12 +80,24 @@ def run_site(url, args, profile, shots, index):
     log = ANSI.sub("", log)
     loads = [int(m) for m in re.findall(r"carga_ms=(\d+)", log)]
     blocked = [int(m) for m in re.findall(r"carga_ms=\d+ bloqueados=(\d+)", log)]
-    reports = len(list(crashes.glob("*.json"))) if crashes.is_dir() else 0
+    report_files = sorted(crashes.glob("*.json")) if crashes.is_dir() else []
+    reports = len(report_files)
+    reasons = []
+    real_crashes = []
+    for f in report_files:
+        try:
+            r = json.loads(f.read_text())
+            when = "ao fechar" if r.get("during_shutdown") else r.get("kind")
+            if not r.get("during_shutdown"):
+                real_crashes.append(f)
+            reasons.append(f'{when}: {r.get("reason", "").splitlines()[0][:300]}')
+        except Exception:
+            pass
     if timed_out:
         status = "tempo esgotado"
     elif code not in (0, None) and not shot.exists():
         status = "falhou"
-    elif reports or "a aba travou" in log:
+    elif real_crashes or "a aba travou" in log:
         status = "travou"
     elif not shot.exists():
         status = "sem captura"
@@ -99,6 +111,7 @@ def run_site(url, args, profile, shots, index):
         "load_ms": loads[-1] if loads else None,
         "blocked": max(blocked) if blocked else 0,
         "crash_reports": reports,
+        "crash_reasons": reasons,
         "wall_s": round(elapsed, 1),
         "shot": shot.name if shot.exists() else None,
     }
@@ -114,12 +127,13 @@ def render(results, out: Path):
         rows.append(
             f'<tr><td><a href="{html.escape(r["url"])}">{html.escape(r["url"])}</a></td>'
             f'<td class="{cls}">{html.escape(r["status"])}</td><td>{load}</td>'
-            f'<td>{r["blocked"]}</td><td>{r["crash_reports"]}</td><td>{img}</td></tr>'
+            f'<td>{r["blocked"]}</td><td>{r["crash_reports"]}'
+            f'<div class="why">{html.escape(" | ".join(r.get("crash_reasons", [])))}</div></td><td>{img}</td></tr>'
         )
     page = f"""<!DOCTYPE html><html lang="pt-BR"><meta charset="utf-8"><title>Compatibilidade do Arara</title>
 <style>body{{font:14px system-ui,sans-serif;margin:24px;color:#1d2129}}table{{border-collapse:collapse;width:100%}}
 td,th{{border-bottom:1px solid #e1e4ea;padding:6px 10px;text-align:left;vertical-align:middle}}
-.ok{{color:#16803c;font-weight:600}}.bad{{color:#c0262d;font-weight:600}}img{{width:240px;border:1px solid #ddd}}</style>
+.why{{color:#5d6573;font-size:12px;max-width:420px}}.ok{{color:#16803c;font-weight:600}}.bad{{color:#c0262d;font-weight:600}}img{{width:240px;border:1px solid #ddd}}</style>
 <h1>Compatibilidade do Arara</h1>
 <p>{ok} de {len(results)} sites ok ({100 * ok // max(1, len(results))}%). Gerado em {time.strftime("%d/%m/%Y %H:%M")}.</p>
 <table><tr><th>Site</th><th>Estado</th><th>Carga</th><th>Bloqueados</th><th>Travamentos</th><th>Captura</th></tr>

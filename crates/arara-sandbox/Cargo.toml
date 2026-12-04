@@ -10,3 +10,7 @@ license.workspace = true
 [lints.rust]
 # Único crate com FFI de sistema; todo `unsafe` aqui tem comentário SAFETY.
 unsafe_code = "allow"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+seccompiler = "0.5"
+libc = "0.2"

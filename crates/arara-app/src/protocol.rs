@@ -325,9 +325,10 @@ impl AraraProtocol {
         let reports = self.crashes.as_ref().map(|s| s.list()).unwrap_or_default();
         let mut items = String::new();
         for r in &reports {
-            let kind = match r.kind {
-                arara_core::CrashKind::Browser => "Navegador",
-                arara_core::CrashKind::Content => "Página",
+            let kind = match (r.kind, r.during_shutdown) {
+                (_, true) => "Ao fechar",
+                (arara_core::CrashKind::Browser, false) => "Navegador",
+                (arara_core::CrashKind::Content, false) => "Página",
             };
             items.push_str(&format!(
                 r#"<details class="crash"><summary><b>{}</b> · {kind} · {}</summary>

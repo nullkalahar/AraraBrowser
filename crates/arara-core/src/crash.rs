@@ -12,6 +12,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,18 @@ pub struct CrashReport {
     pub version: String,
     pub os: String,
     pub arch: String,
+    /// O travamento aconteceu enquanto o navegador já estava fechando
+    /// (a página não foi afetada; ex.: thread de WebGL do Servo 0.8 ao sair).
+    #[serde(default)]
+    pub during_shutdown: bool,
+}
+
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
+/// Marca o início do fechamento do navegador: travamentos daqui em diante
+/// são registrados com `during_shutdown`.
+pub fn mark_shutdown() {
+    SHUTTING_DOWN.store(true, Ordering::SeqCst);
 }
 
 impl CrashReport {
@@ -61,6 +74,7 @@ impl CrashReport {
             version: env!("CARGO_PKG_VERSION").into(),
             os: std::env::consts::OS.into(),
             arch: std::env::consts::ARCH.into(),
+            during_shutdown: SHUTTING_DOWN.load(Ordering::SeqCst),
         }
     }
 }

@@ -388,6 +388,7 @@ impl App {
         if let App::Running(browser) = self {
             browser.save_session(true);
         }
+        arara_core::crash::mark_shutdown();
         *self = App::Done;
         event_loop.exit();
     }
