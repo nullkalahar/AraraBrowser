@@ -12,6 +12,7 @@ mod popup;
 mod protocol;
 mod ui;
 mod updates;
+mod webdriver;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -52,6 +53,8 @@ struct Args {
     devtools: bool,
     /// Pasta de downloads só nesta execução (testes).
     download_dir: Option<PathBuf>,
+    /// Servidor WebDriver nesta porta (só 127.0.0.1).
+    webdriver: Option<u16>,
     urls: Vec<String>,
 }
 
@@ -62,6 +65,13 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Args {
         match arg.as_str() {
             "--private" => args.private = true,
             "--devtools" => args.devtools = true,
+            "--webdriver" => {
+                let port = raw.peek().and_then(|p| p.parse::<u16>().ok());
+                if port.is_some() {
+                    raw.next();
+                }
+                args.webdriver = Some(port.unwrap_or(webdriver::DEFAULT_PORT));
+            },
             "--download-dir" => args.download_dir = raw.next().map(PathBuf::from),
             "--no-restore" => args.no_restore = true,
             "--single-process" => args.single_process = true,
@@ -294,6 +304,7 @@ impl App {
             prefs.devtools_server_enabled = true;
             prefs.devtools_server_listen_address = devtools::LISTEN_ADDRESS.into();
         }
+        let webdriver_prefs = prefs.clone();
         let servo = ServoBuilder::default()
             .opts(opts)
             .preferences(prefs)
@@ -303,6 +314,9 @@ impl App {
         servo.set_delegate(Rc::new(devtools::AraraServoDelegate {
             devtools: devtools.clone(),
         }));
+        let webdriver = args
+            .webdriver
+            .map(|port| webdriver::start(port, Box::new(Waker(proxy.clone())), webdriver_prefs));
 
         let initial_urls = args
             .urls
@@ -339,6 +353,7 @@ impl App {
             });
         }
         let config = BrowserConfig {
+            webdriver,
             profile,
             private: args.private,
             initial_urls,
@@ -593,6 +608,20 @@ mod tests {
         );
         assert!(a.private);
         assert_eq!(a.profile.as_deref(), Some("Trabalho"));
+        assert_eq!(a.urls, vec!["exemplo.com"]);
+    }
+
+    #[test]
+    fn parses_webdriver_port() {
+        let args = |v: &[&str]| parse_args(v.iter().map(|s| s.to_string()));
+        assert_eq!(args(&[]).webdriver, None);
+        assert_eq!(args(&["--webdriver"]).webdriver, Some(webdriver::DEFAULT_PORT));
+        let a = args(&["--webdriver", "9515", "exemplo.com"]);
+        assert_eq!(a.webdriver, Some(9515));
+        assert_eq!(a.urls, vec!["exemplo.com"]);
+        // Um endereço depois da opção não é confundido com a porta.
+        let a = args(&["--webdriver", "exemplo.com"]);
+        assert_eq!(a.webdriver, Some(webdriver::DEFAULT_PORT));
         assert_eq!(a.urls, vec!["exemplo.com"]);
     }
 

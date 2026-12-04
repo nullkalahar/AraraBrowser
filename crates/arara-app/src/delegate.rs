@@ -47,6 +47,8 @@ pub enum EngineEvent {
     /// Resultado de "localizar na página" ("atual/total").
     FindResult(String),
     HideControl(servo::EmbedderControlId),
+    /// Um evento de entrada enviado à página foi tratado (WebDriver espera isso).
+    InputHandled(servo::InputEventId),
 }
 
 pub type EventQueue = Rc<RefCell<VecDeque<EngineEvent>>>;
@@ -128,6 +130,15 @@ impl WebViewDelegate for ContentDelegate {
 
     fn notify_load_status_changed(&self, webview: WebView, status: LoadStatus) {
         self.push(EngineEvent::LoadStatus(webview.id(), status));
+    }
+
+    fn notify_input_event_handled(
+        &self,
+        _webview: WebView,
+        event_id: servo::InputEventId,
+        _result: servo::InputEventResult,
+    ) {
+        self.push(EngineEvent::InputHandled(event_id));
     }
 
     fn notify_history_changed(&self, webview: WebView, _entries: Vec<Url>, _current: usize) {

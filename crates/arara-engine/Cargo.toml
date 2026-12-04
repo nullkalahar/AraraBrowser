@@ -6,6 +6,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+# Servidor WebDriver do Servo (patch: só em 127.0.0.1; ver patches/README.md).
+servo-webdriver-server = "=0.8.0"
+crossbeam-channel = "0.5"
 servo.workspace = true
 url.workspace = true
 euclid.workspace = true

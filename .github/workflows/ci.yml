@@ -70,6 +70,12 @@ jobs:
       - name: Roteiros de ponta a ponta
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1280x900x24" tests/e2e/run.sh ./target/release/arara
+      - name: WebDriver (Linux, sob xvfb)
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a -s "-screen 0 1280x900x24" ./target/release/arara --private --no-restore --webdriver 4444 &
+          python3 -I tools/webdriver_smoke.py --port 4444
+          kill %1 || true
       - name: Pacote (Linux)
         if: runner.os == 'Linux'
         run: tools/package-linux.sh --skip-build

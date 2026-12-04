@@ -39,6 +39,8 @@ const NEW_TAB_URL: &str = "arara://newtab/";
 const ZOOM_STEP: f32 = 1.1;
 
 pub struct BrowserConfig {
+    /// Servidor WebDriver ligado (`--webdriver`).
+    pub webdriver: Option<crate::webdriver::WebDriverState>,
     pub profile: Profile,
     pub private: bool,
     pub initial_urls: Vec<Url>,
@@ -142,6 +144,7 @@ pub struct Browser {
     session_dirty: bool,
     quit_requested: bool,
     screenshot: Option<(std::path::PathBuf, std::time::Instant, bool)>,
+    webdriver: Option<crate::webdriver::WebDriverState>,
 }
 
 impl Browser {
@@ -257,6 +260,7 @@ impl Browser {
             session_dirty: false,
             quit_requested: false,
             screenshot: config.screenshot,
+            webdriver: config.webdriver,
         };
         browser.apply_settings();
         browser.open_initial_tabs(config.initial_urls, config.restore_session);
@@ -751,6 +755,9 @@ impl Browser {
 
     /// Processa tudo que os delegates e a UI enfileiraram.
     pub fn process_pending(&mut self) {
+        while let Some(cmd) = self.webdriver.as_ref().and_then(|w| w.rx.try_recv().ok()) {
+            self.webdriver_command(cmd);
+        }
         loop {
             let event = self.events.borrow_mut().pop_front();
             match event {
@@ -783,7 +790,19 @@ impl Browser {
     }
 
     fn handle_engine_event(&mut self, event: EngineEvent) {
+        if let Some(wd) = self.webdriver.as_mut() {
+            match &event {
+                EngineEvent::LoadStatus(wv, LoadStatus::Complete) => wd.load_complete(*wv),
+                EngineEvent::Closed(wv) => wd.webview_closed(*wv),
+                _ => {},
+            }
+        }
         match event {
+            EngineEvent::InputHandled(id) => {
+                if let Some(wd) = self.webdriver.as_mut() {
+                    wd.input_handled(id);
+                }
+            },
             EngineEvent::FindResult(text) => {
                 let json = serde_json::to_string(&text).unwrap_or_else(|_| "\"0/0\"".into());
                 self.ui_webview
@@ -1604,5 +1623,184 @@ fn to_cursor_icon(cursor: Cursor) -> CursorIcon {
         Cursor::ColResize | Cursor::EResize | Cursor::WResize | Cursor::EwResize => CursorIcon::EwResize,
         Cursor::RowResize | Cursor::NResize | Cursor::SResize | Cursor::NsResize => CursorIcon::NsResize,
         _ => CursorIcon::Default,
+    }
+}
+
+/// Comandos do WebDriver (ver `webdriver.rs`).
+impl Browser {
+    fn webview_by_id(&self, id: WebViewId) -> Option<WebView> {
+        self.by_webview
+            .get(&id)
+            .and_then(|tab| self.webviews.get(tab))
+            .cloned()
+    }
+
+    /// Janela em pixels independentes de dispositivo (posição e tamanho externos).
+    fn window_rect(&self) -> servo::DeviceIndependentIntRect {
+        let scale = self.window.scale_factor();
+        let pos = self
+            .window
+            .outer_position()
+            .unwrap_or_default()
+            .to_logical::<i32>(scale);
+        let size = self.window.outer_size().to_logical::<i32>(scale);
+        servo::DeviceIndependentIntRect::from_origin_and_size(
+            euclid::Point2D::new(pos.x, pos.y),
+            euclid::Size2D::new(size.width, size.height),
+        )
+    }
+
+    fn webdriver_command(&mut self, cmd: servo::WebDriverCommandMsg) {
+        use servo::{WebDriverCommandMsg as M, WebDriverLoadStatus};
+        match cmd {
+            // Resolvidos pelo motor.
+            M::ScriptCommand(..) | M::IsBrowsingContextOpen(..) | M::FocusBrowsingContext(..) => {
+                self.servo.execute_webdriver_command(cmd);
+            },
+            M::GetWindowRect(_, tx) => {
+                let _ = tx.send(self.window_rect());
+            },
+            M::MaximizeWebView(_, tx) => {
+                self.window.set_maximized(true);
+                let _ = tx.send(self.window_rect());
+            },
+            M::SetWindowRect(_, rect, tx) => {
+                self.window.set_maximized(false);
+                self.window
+                    .set_outer_position(winit::dpi::LogicalPosition::new(rect.min.x, rect.min.y));
+                let _ = self
+                    .window
+                    .request_inner_size(winit::dpi::LogicalSize::new(rect.width(), rect.height()));
+                let _ = tx.send(self.window_rect());
+            },
+            M::GetViewportSize(_, tx) => {
+                let size = self
+                    .window
+                    .inner_size()
+                    .to_logical::<f32>(self.window.scale_factor());
+                let height = (size.height - self.ui_css_height).max(0.0);
+                let _ = tx.send(euclid::Size2D::new(size.width, height));
+            },
+            M::LoadUrl(id, url, tx) => match self.webview_by_id(id) {
+                Some(webview) => {
+                    if let Some(wd) = self.webdriver.as_mut() {
+                        wd.wait_load(id, tx);
+                    }
+                    webview.load(url);
+                },
+                None => {
+                    let _ = tx.send(WebDriverLoadStatus::NavigationStop);
+                },
+            },
+            M::Refresh(id, tx) => match self.webview_by_id(id) {
+                Some(webview) => {
+                    if let Some(wd) = self.webdriver.as_mut() {
+                        wd.wait_load(id, tx);
+                    }
+                    webview.reload();
+                },
+                None => {
+                    let _ = tx.send(WebDriverLoadStatus::NavigationStop);
+                },
+            },
+            M::GoBack(id, tx) | M::GoForward(id, tx) if self.webview_by_id(id).is_none() => {
+                let _ = tx.send(WebDriverLoadStatus::NavigationStop);
+            },
+            M::GoBack(id, tx) => {
+                let webview = self.webview_by_id(id).expect("verificado acima");
+                if webview.can_go_back() {
+                    if let Some(wd) = self.webdriver.as_mut() {
+                        wd.wait_load(id, tx);
+                    }
+                    webview.go_back(1);
+                } else {
+                    let _ = tx.send(WebDriverLoadStatus::Complete);
+                }
+            },
+            M::GoForward(id, tx) => {
+                let webview = self.webview_by_id(id).expect("verificado acima");
+                if webview.can_go_forward() {
+                    if let Some(wd) = self.webdriver.as_mut() {
+                        wd.wait_load(id, tx);
+                    }
+                    webview.go_forward(1);
+                } else {
+                    let _ = tx.send(WebDriverLoadStatus::Complete);
+                }
+            },
+            M::InputEvent(id, event, done) => match self.webview_by_id(id) {
+                Some(webview) => {
+                    let event_id = webview.notify_input_event(event);
+                    if let (Some(done), Some(wd)) = (done, self.webdriver.as_mut()) {
+                        wd.wait_input(event_id, done);
+                    }
+                },
+                None => {
+                    if let Some(done) = done {
+                        let _ = done.send(());
+                    }
+                },
+            },
+            M::TakeScreenshot(id, rect, tx) => match self.webview_by_id(id) {
+                Some(webview) => {
+                    let rect = rect.map(|r| servo::WebViewRect::Page(r.to_box2d()));
+                    webview.take_screenshot(rect, move |result| {
+                        let _ = tx.send(result);
+                    });
+                    self.window.request_redraw();
+                },
+                None => {
+                    let _ = tx.send(Err(servo::ScreenshotCaptureError::WebViewDoesNotExist));
+                },
+            },
+            M::NewWindow(_hint, tx, load) => {
+                let tab = self.open_tab(Url::parse("about:blank").ok(), false);
+                if let Some(webview) = self.webviews.get(&tab).cloned() {
+                    let _ = tx.send(webview.id());
+                    if let (Some(load), Some(wd)) = (load, self.webdriver.as_mut()) {
+                        wd.wait_load(webview.id(), load);
+                    }
+                }
+            },
+            M::CloseWebView(id, tx) => {
+                if let Some(tab) = self.by_webview.get(&id).copied() {
+                    self.close_tab(tab);
+                }
+                if let Some(wd) = self.webdriver.as_mut() {
+                    wd.webview_closed(id);
+                }
+                let _ = tx.send(());
+            },
+            M::SelectWebViewForInteraction(id) => {
+                if let Some(tab) = self.by_webview.get(&id).copied() {
+                    self.activate(tab);
+                }
+            },
+            M::GetWebViewSelectedForInteraction(tx) => {
+                let _ = tx.send(self.active_webview().map(WebView::id));
+            },
+            M::GetAllWebViews(tx) => {
+                let _ = tx.send(self.webviews.values().map(WebView::id).collect());
+            },
+            M::IsWebViewOpen(id, tx) => {
+                let _ = tx.send(self.by_webview.contains_key(&id));
+            },
+            // Diálogos ainda não expostos ao WebDriver.
+            M::CurrentUserPrompt(_, tx) => {
+                let _ = tx.send(None);
+            },
+            M::HandleUserPrompt(_, _, tx) | M::GetAlertText(_, tx) => {
+                let _ = tx.send(Err(()));
+            },
+            M::SendAlertText(..) => {},
+            M::Shutdown => self.quit_requested = true,
+            M::ResetAllCookies(tx) => {
+                self.servo
+                    .site_data_manager()
+                    .clear_cookies(Some(Box::new(move || {
+                        let _ = tx.send(());
+                    })));
+            },
+        }
     }
 }
