@@ -1,0 +1,16 @@
+[package]
+name = "arara-shield"
+description = "Motor do AraraShield: bloqueio por domínio com categorias (anúncios, rastreadores, apostas, adulto), listas do usuário e SafeSearch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+url.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

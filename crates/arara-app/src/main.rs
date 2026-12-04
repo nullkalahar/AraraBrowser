@@ -84,7 +84,9 @@ fn profiles_root() -> PathBuf {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
     };
-    base.unwrap_or_else(std::env::temp_dir).join("Arara").join("Profiles")
+    base.unwrap_or_else(std::env::temp_dir)
+        .join("Arara")
+        .join("Profiles")
 }
 
 fn random_token() -> String {
@@ -122,7 +124,9 @@ enum App {
 
 impl App {
     fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<Browser, String> {
-        let App::Starting { proxy, args } = self else { return Err("estado inválido".into()) };
+        let App::Starting { proxy, args } = self else {
+            return Err("estado inválido".into());
+        };
 
         // Perfil.
         let (profile, store_path) = if args.private {
@@ -151,10 +155,15 @@ impl App {
 
         // Proteção.
         let lists_dir = profile.dir.join("filter-lists");
+        let shield_dir = profile.dir.join("shield-lists");
         let mut shield = Shield::builtin();
-        shield.set_enabled(settings.shield_enabled);
-        shield.set_disabled_sites(settings.shield_disabled_sites.iter().cloned());
-        tracing::info!("proteção com {} regras (ativa: {})", shield.rule_count(), shield.enabled());
+        browser::apply_shield_settings(&mut shield, &settings);
+        tracing::info!(
+            "proteção com {} regras + {} domínios AraraShield (ativa: {})",
+            shield.rule_count(),
+            shield.domains().rule_count(),
+            shield.enabled()
+        );
         let shield = Rc::new(RefCell::new(shield));
         let engines = SearchEngine::defaults();
         let restore_session = !args.no_restore && settings.restore_session;
@@ -166,19 +175,30 @@ impl App {
         {
             let proxy = proxy.clone();
             let dir = lists_dir.clone();
+            let shield_dir = shield_dir.clone();
             std::thread::Builder::new()
                 .name("filter-lists".into())
                 .spawn(move || {
+                    let build = || {
+                        Shield::new(Some(&dir))
+                            .with_domains(arara_privacy::arara_shield::DomainShield::load_dir(&shield_dir))
+                    };
                     let send = |shield: Shield| {
-                        tracing::info!("bloqueador completo pronto: {} regras", shield.rule_count());
+                        tracing::info!(
+                            "bloqueador completo pronto: {} regras + {} domínios AraraShield",
+                            shield.rule_count(),
+                            shield.domains().rule_count()
+                        );
                         let _ = bg_tx.send(browser::Background::Shield(shield));
                         let _ = proxy.send_event(Wake::Engine);
                     };
-                    if dir.is_dir() {
-                        send(Shield::new(Some(&dir)));
+                    if dir.is_dir() || shield_dir.is_dir() {
+                        send(build());
                     }
-                    if arara_privacy::lists::update_all(&dir) {
-                        send(Shield::new(Some(&dir)));
+                    let lists = arara_privacy::lists::update_all(&dir);
+                    let domains = arara_privacy::lists::update_shield_lists(&shield_dir);
+                    if lists || domains {
+                        send(build());
                     }
                 })
                 .map_err(|e| e.to_string())?;
@@ -247,13 +267,16 @@ impl App {
             });
         }
         if let Some(path) = &args.script {
-            let text = std::fs::read_to_string(path).map_err(|e| format!("roteiro {}: {e}", path.display()))?;
+            let text =
+                std::fs::read_to_string(path).map_err(|e| format!("roteiro {}: {e}", path.display()))?;
             let steps = automation::parse(&text)?;
             let proxy = proxy.clone();
             std::thread::spawn(move || {
                 for step in steps {
                     match step {
-                        automation::Step::Wait(secs) => std::thread::sleep(std::time::Duration::from_secs_f64(secs)),
+                        automation::Step::Wait(secs) => {
+                            std::thread::sleep(std::time::Duration::from_secs_f64(secs))
+                        },
                         step => {
                             if proxy.send_event(Wake::Script(step)).is_err() {
                                 return;
@@ -270,11 +293,24 @@ impl App {
             initial_urls,
             restore_session,
             screenshot: args.screenshot.clone().map(|p| {
-                (p, std::time::Instant::now() + std::time::Duration::from_secs(args.screenshot_delay.max(1)), true)
+                (
+                    p,
+                    std::time::Instant::now() + std::time::Duration::from_secs(args.screenshot_delay.max(1)),
+                    true,
+                )
             }),
         };
-        let shared = browser::Shared { store, shield, engines, settings, settings_path, blocked_total };
-        Ok(Browser::new(window, servo, window_ctx, config, shared, ui_rx, bg_rx))
+        let shared = browser::Shared {
+            store,
+            shield,
+            engines,
+            settings,
+            settings_path,
+            blocked_total,
+        };
+        Ok(Browser::new(
+            window, servo, window_ctx, config, shared, ui_rx, bg_rx,
+        ))
     }
 }
 
@@ -374,7 +410,9 @@ fn main() {
     if args.screenshot_delay == 0 {
         args.screenshot_delay = 6;
     }
-    let event_loop = EventLoop::<Wake>::with_user_event().build().expect("falha ao criar o loop de eventos");
+    let event_loop = EventLoop::<Wake>::with_user_event()
+        .build()
+        .expect("falha ao criar o loop de eventos");
     let proxy = event_loop.create_proxy();
     let mut app = App::Starting { proxy, args };
     if let Err(e) = event_loop.run_app(&mut app) {
@@ -397,7 +435,9 @@ mod tests {
     #[test]
     fn parses_args() {
         let a = parse_args(
-            ["--private", "--profile", "Trabalho", "exemplo.com", "--x"].into_iter().map(String::from),
+            ["--private", "--profile", "Trabalho", "exemplo.com", "--x"]
+                .into_iter()
+                .map(String::from),
         );
         assert!(a.private);
         assert_eq!(a.profile.as_deref(), Some("Trabalho"));

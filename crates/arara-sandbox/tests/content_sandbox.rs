@@ -17,7 +17,17 @@ fn content_sandbox_blocks_network_writes_and_exec() {
     arara_sandbox::enter_content_sandbox().expect("o macOS deve aceitar o perfil");
 
     assert!(TcpStream::connect(addr).is_err(), "rede deveria estar bloqueada");
-    assert!(std::fs::write(dir.join("nao-pode.txt"), "x").is_err(), "escrita deveria estar bloqueada");
-    assert!(std::process::Command::new("/bin/echo").output().is_err(), "exec deveria estar bloqueado");
-    assert_eq!(std::fs::read_to_string(&readable).unwrap(), "ok", "leitura continua permitida");
+    assert!(
+        std::fs::write(dir.join("nao-pode.txt"), "x").is_err(),
+        "escrita deveria estar bloqueada"
+    );
+    assert!(
+        std::process::Command::new("/bin/echo").output().is_err(),
+        "exec deveria estar bloqueado"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&readable).unwrap(),
+        "ok",
+        "leitura continua permitida"
+    );
 }

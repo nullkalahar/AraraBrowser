@@ -48,14 +48,23 @@ mod tests {
     #[test]
     fn etld_plus_one() {
         assert_eq!(registrable_domain("www.bbc.co.uk").as_deref(), Some("bbc.co.uk"));
-        assert_eq!(registrable_domain("a.b.exemplo.com.br").as_deref(), Some("exemplo.com.br"));
-        assert_eq!(registrable_domain("usuario.github.io").as_deref(), Some("usuario.github.io"));
+        assert_eq!(
+            registrable_domain("a.b.exemplo.com.br").as_deref(),
+            Some("exemplo.com.br")
+        );
+        assert_eq!(
+            registrable_domain("usuario.github.io").as_deref(),
+            Some("usuario.github.io")
+        );
         assert_eq!(registrable_domain("nao.existe"), None);
     }
 
     #[test]
     fn same_site_rules() {
-        assert!(same_site(&u("https://www.exemplo.com/a"), &u("https://cdn.exemplo.com/b")));
+        assert!(same_site(
+            &u("https://www.exemplo.com/a"),
+            &u("https://cdn.exemplo.com/b")
+        ));
         assert!(!same_site(&u("https://exemplo.com"), &u("http://exemplo.com")));
         assert!(!same_site(&u("https://a.github.io"), &u("https://b.github.io")));
         assert!(same_site(&u("http://127.0.0.1:1/"), &u("http://127.0.0.1:2/")));

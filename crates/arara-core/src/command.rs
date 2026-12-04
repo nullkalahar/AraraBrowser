@@ -14,7 +14,9 @@ pub enum Command {
     NextTab,
     PreviousTab,
     /// Cmd+1..8 → índice 0..7.
-    SelectTab { index: usize },
+    SelectTab {
+        index: usize,
+    },
     SelectLastTab,
     FocusLocation,
     Back,
@@ -51,7 +53,12 @@ impl Shortcut<'_> {
     /// Converte uma combinação de teclas em comando, se houver.
     pub fn command(&self) -> Option<Command> {
         use Command::*;
-        let Shortcut { primary, shift, alt, key } = *self;
+        let Shortcut {
+            primary,
+            shift,
+            alt,
+            key,
+        } = *self;
         let cmd = match (primary, shift, alt, key) {
             (true, false, false, "t") => NewTab,
             (true, false, false, "n") => NewWindow,
@@ -61,8 +68,8 @@ impl Shortcut<'_> {
             (true, false, false, "tab") | (true, true, false, "]") => NextTab,
             (true, true, false, "tab") | (true, true, false, "[") => PreviousTab,
             (true, false, false, "9") => SelectLastTab,
-            (true, false, false, d) if d.len() == 1 && ("1"..="8").contains(&d) => {
-                SelectTab { index: d.parse::<usize>().ok()? - 1 }
+            (true, false, false, d) if d.len() == 1 && ("1"..="8").contains(&d) => SelectTab {
+                index: d.parse::<usize>().ok()? - 1,
             },
             (true, false, false, "l") | (false, false, false, "f6") => FocusLocation,
             (true, false, false, "[") | (false, false, true, "arrowleft") => Back,
@@ -93,7 +100,13 @@ mod tests {
     use super::*;
 
     fn sc(primary: bool, shift: bool, key: &str) -> Option<Command> {
-        Shortcut { primary, shift, alt: false, key }.command()
+        Shortcut {
+            primary,
+            shift,
+            alt: false,
+            key,
+        }
+        .command()
     }
 
     #[test]

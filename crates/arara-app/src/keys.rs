@@ -11,7 +11,9 @@ pub fn to_dom_key(key: &WKey) -> Key {
         WKey::Character(s) => Key::Character(s.to_string()),
         WKey::Named(WNamedKey::Space) => Key::Character(" ".into()),
         // Os nomes do winit seguem a especificação "UI Events KeyboardEvent key Values".
-        WKey::Named(named) => Key::from_str(&format!("{named:?}")).unwrap_or(Key::Named(NamedKey::Unidentified)),
+        WKey::Named(named) => {
+            Key::from_str(&format!("{named:?}")).unwrap_or(Key::Named(NamedKey::Unidentified))
+        },
         _ => Key::Named(NamedKey::Unidentified),
     }
 }
@@ -63,5 +65,9 @@ pub fn shortcut_key_name(key: &WKey) -> String {
 
 /// Tecla "primária" dos atalhos: Cmd no macOS, Ctrl nos demais sistemas.
 pub fn primary_modifier(m: ModifiersState) -> bool {
-    if cfg!(target_os = "macos") { m.super_key() } else { m.control_key() }
+    if cfg!(target_os = "macos") {
+        m.super_key()
+    } else {
+        m.control_key()
+    }
 }

@@ -7,6 +7,9 @@
 
 pub mod lists;
 
+pub use arara_shield;
+use arara_shield::{Block, DomainShield};
+
 use std::path::Path;
 
 use adblock::Engine;
@@ -55,17 +58,39 @@ impl ResourceType {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Decision {
     Allow,
-    /// Bloquear; contém a regra que casou (para o painel de proteção).
-    Block { rule: Option<String> },
+    /// Bloquear; contém a regra que casou (para o painel de proteção) e,
+    /// quando veio do AraraShield, a categoria.
+    Block {
+        rule: Option<String>,
+        category: Option<arara_shield::Category>,
+    },
     /// Redirecionar para outra URL (ex.: remoção de parâmetros de rastreio).
     Redirect(Url),
 }
 
 /// Parâmetros de URL usados só para rastreamento; removidos em navegações.
 const TRACKING_PARAMS: &[&str] = &[
-    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
-    "gclid", "dclid", "gbraid", "wbraid", "fbclid", "msclkid", "mc_eid", "mc_cid",
-    "igshid", "yclid", "_hsenc", "_hsmi", "twclid", "ttclid", "li_fat_id",
+    "utm_source",
+    "utm_medium",
+    "utm_campaign",
+    "utm_term",
+    "utm_content",
+    "utm_id",
+    "gclid",
+    "dclid",
+    "gbraid",
+    "wbraid",
+    "fbclid",
+    "msclkid",
+    "mc_eid",
+    "mc_cid",
+    "igshid",
+    "yclid",
+    "_hsenc",
+    "_hsmi",
+    "twclid",
+    "ttclid",
+    "li_fat_id",
 ];
 
 /// Garante em tempo de compilação que o bloqueador pode ir entre threads.
@@ -80,6 +105,8 @@ pub struct Shield {
     /// Sites (eTLD+1) onde o usuário desligou a proteção.
     disabled_sites: std::collections::HashSet<String>,
     rule_count: usize,
+    /// Motor do AraraShield: domínios por categoria e listas do usuário.
+    domains: DomainShield,
 }
 
 impl Shield {
@@ -127,7 +154,38 @@ impl Shield {
             enabled: true,
             disabled_sites: Default::default(),
             rule_count,
+            domains: DomainShield::builtin(),
         }
+    }
+
+    /// Troca o motor de domínios (listas do AraraShield carregadas).
+    pub fn with_domains(mut self, domains: DomainShield) -> Self {
+        self.domains = domains;
+        self
+    }
+
+    pub fn domains(&self) -> &DomainShield {
+        &self.domains
+    }
+
+    pub fn domains_mut(&mut self) -> &mut DomainShield {
+        &mut self.domains
+    }
+
+    /// Navegação de topo para um domínio bloqueado: devolve o motivo, para a
+    /// página de bloqueio. Apostas, adulto e a lista do usuário valem sempre;
+    /// anúncios e rastreadores seguem o interruptor geral e o do site.
+    pub fn check_navigation(&self, url: &Url) -> Option<Block> {
+        if !matches!(url.scheme(), "http" | "https") {
+            return None;
+        }
+        let block = self.domains.check_host(url.host_str()?)?;
+        (block.category.is_content_filter() || (self.enabled && self.site_enabled(url))).then_some(block)
+    }
+
+    /// SafeSearch forçado na proteção familiar.
+    pub fn safe_search(&self, url: &Url) -> Option<Url> {
+        self.domains.safe_search(url)
     }
 
     pub fn rule_count(&self) -> usize {
@@ -180,10 +238,24 @@ impl Shield {
         kind: ResourceType,
         method: &str,
     ) -> Decision {
-        if !self.enabled || !matches!(url.scheme(), "http" | "https" | "ws" | "wss") {
+        if !matches!(url.scheme(), "http" | "https" | "ws" | "wss") {
             return Decision::Allow;
         }
-        if source.is_some_and(|s| !self.site_enabled(s)) {
+        let protecting = self.enabled && source.is_none_or(|s| self.site_enabled(s));
+
+        // AraraShield por domínio (sub-recursos). Os filtros de conteúdo valem
+        // mesmo com o bloqueador de anúncios desligado.
+        if kind != ResourceType::Document {
+            if let Some(block) = url.host_str().and_then(|h| self.domains.check_host(h)) {
+                if protecting || block.category.is_content_filter() {
+                    return Decision::Block {
+                        rule: Some(block.rule),
+                        category: Some(block.category),
+                    };
+                }
+            }
+        }
+        if !protecting {
             return Decision::Allow;
         }
 
@@ -202,7 +274,10 @@ impl Shield {
         };
         let result = self.engine.check_network_request(&request);
         if result.should_block() {
-            return Decision::Block { rule: result.filter.map(|f| format!("{f:?}")) };
+            return Decision::Block {
+                rule: result.filter.map(|f| format!("{f:?}")),
+                category: None,
+            };
         }
         if let Some(rewritten) = result.rewritten_url.and_then(|u| Url::parse(&u).ok()) {
             return Decision::Redirect(rewritten);
@@ -261,7 +336,11 @@ mod tests {
         );
         assert!(matches!(decision, Decision::Block { .. }), "{decision:?}");
         assert_eq!(
-            shield.check(&u("https://cdn.exemplo.com.br/app.js"), Some(&page), ResourceType::Script),
+            shield.check(
+                &u("https://cdn.exemplo.com.br/app.js"),
+                Some(&page),
+                ResourceType::Script
+            ),
             Decision::Allow
         );
     }
@@ -271,12 +350,91 @@ mod tests {
         let shield = Shield::from_lists(["||ads.test^\n@@||ads.test/ok.js"]);
         let page = u("https://site.com/");
         assert!(matches!(
-            shield.check(&u("https://ads.test/banner.png"), Some(&page), ResourceType::Image),
+            shield.check(
+                &u("https://ads.test/banner.png"),
+                Some(&page),
+                ResourceType::Image
+            ),
             Decision::Block { .. }
         ));
         assert_eq!(
             shield.check(&u("https://ads.test/ok.js"), Some(&page), ResourceType::Script),
             Decision::Allow
+        );
+    }
+
+    #[test]
+    fn ararashield_domains() {
+        use arara_shield::{Categories, Category};
+        let mut shield = Shield::from_lists(["! vazio"]);
+        let page = u("https://noticias.test/");
+        // Regras fixas do AraraShield: apostas bloqueadas em sub-recursos…
+        let d = shield.check(
+            &u("https://cdn.betano.com/x.js"),
+            Some(&page),
+            ResourceType::Script,
+        );
+        assert!(
+            matches!(
+                d,
+                Decision::Block {
+                    category: Some(Category::Gambling),
+                    ..
+                }
+            ),
+            "{d:?}"
+        );
+        // …mesmo com o bloqueador desligado no site (filtro de conteúdo).
+        shield.set_site_enabled(&page, false);
+        let d = shield.check(
+            &u("https://cdn.betano.com/x.js"),
+            Some(&page),
+            ResourceType::Script,
+        );
+        assert!(matches!(d, Decision::Block { .. }));
+        // Anúncio não: segue o interruptor do site.
+        let ad = u("https://ad.doubleclick.net/x.js");
+        assert_eq!(
+            shield.check(&ad, Some(&page), ResourceType::Script),
+            Decision::Allow
+        );
+        shield.set_site_enabled(&page, true);
+        assert!(matches!(
+            shield.check(&ad, Some(&page), ResourceType::Script),
+            Decision::Block { .. }
+        ));
+
+        // Navegação de topo.
+        assert_eq!(
+            shield
+                .check_navigation(&u("https://www.betano.com/"))
+                .unwrap()
+                .category,
+            Category::Gambling
+        );
+        assert!(shield.check_navigation(&u("https://www.pornhub.com/")).is_none());
+        shield.domains_mut().set_categories(Categories {
+            adult: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            shield
+                .check_navigation(&u("https://www.pornhub.com/"))
+                .unwrap()
+                .category,
+            Category::Adult
+        );
+        shield.set_enabled(false);
+        assert!(
+            shield
+                .check_navigation(&u("https://ad.doubleclick.net/"))
+                .is_none()
+        );
+        assert!(shield.check_navigation(&u("https://www.betano.com/")).is_some());
+        assert!(
+            shield
+                .safe_search(&u("https://www.google.com/search?q=a"))
+                .is_some()
         );
     }
 
@@ -288,7 +446,11 @@ mod tests {
         // Desligar vale para o site inteiro (eTLD+1).
         let other_page = u("https://m.loja.com.br/");
         assert_eq!(
-            shield.check(&u("https://ads.test/x.js"), Some(&other_page), ResourceType::Script),
+            shield.check(
+                &u("https://ads.test/x.js"),
+                Some(&other_page),
+                ResourceType::Script
+            ),
             Decision::Allow
         );
         shield.set_site_enabled(&page, true);
@@ -306,14 +468,21 @@ mod tests {
             Decision::Allow
         );
         assert_eq!(
-            shield.check(&u("https://loja.com/p?id=7&utm_source=x&fbclid=y"), None, ResourceType::Document),
+            shield.check(
+                &u("https://loja.com/p?id=7&utm_source=x&fbclid=y"),
+                None,
+                ResourceType::Document
+            ),
             Decision::Redirect(u("https://loja.com/p?id=7"))
         );
     }
 
     #[test]
     fn strip_params() {
-        assert_eq!(strip_tracking_params(&u("https://a.com/?gclid=1")), Some(u("https://a.com/")));
+        assert_eq!(
+            strip_tracking_params(&u("https://a.com/?gclid=1")),
+            Some(u("https://a.com/"))
+        );
         assert_eq!(strip_tracking_params(&u("https://a.com/?q=1")), None);
         assert_eq!(strip_tracking_params(&u("https://a.com/")), None);
     }

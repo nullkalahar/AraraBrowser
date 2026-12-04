@@ -78,7 +78,11 @@ impl WindowSnapshot {
             .active_id()
             .and_then(|id| strip.index_of(id))
             .map(|i| i.min(tabs.len().saturating_sub(1)));
-        WindowSnapshot { tabs, active_index, size }
+        WindowSnapshot {
+            tabs,
+            active_index,
+            size,
+        }
     }
 
     /// Recria a faixa de abas. As abas não são carregadas aqui: quem chama
@@ -176,6 +180,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("s.json");
         fs::write(&path, r#"{"version":999,"windows":[],"clean_exit":true}"#).unwrap();
-        assert!(matches!(Session::load(&path), Err(SessionError::UnsupportedVersion(999))));
+        assert!(matches!(
+            Session::load(&path),
+            Err(SessionError::UnsupportedVersion(999))
+        ));
     }
 }

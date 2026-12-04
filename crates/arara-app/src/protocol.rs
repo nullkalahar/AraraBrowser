@@ -21,8 +21,8 @@ use arara_core::Settings;
 use arara_net::SearchEngine;
 use arara_storage::Store;
 use servo::protocol_handler::{
-    DoneChannel, FetchContext, HttpStatus, NetworkError, ProtocolHandler, Request,
-    ResourceFetchTiming, Response, ResponseBody,
+    DoneChannel, FetchContext, HttpStatus, NetworkError, ProtocolHandler, Request, ResourceFetchTiming,
+    Response, ResponseBody,
 };
 use url::Url;
 
@@ -94,7 +94,9 @@ impl AraraProtocol {
                 if !self.authorized(url) {
                     return Reply::forbidden();
                 }
-                let Some(json) = query(url, "c") else { return Reply::bad_request() };
+                let Some(json) = query(url, "c") else {
+                    return Reply::bad_request();
+                };
                 match serde_json::from_str::<UiMessage>(&json) {
                     Ok(msg) => {
                         self.notify(msg);
@@ -127,13 +129,43 @@ impl AraraProtocol {
             },
             ("about", _) => Reply::html(about_page()),
             ("bookmarks", _) => Reply::html(self.bookmarks_page()),
-            ("settings", "" | "/") if is_document => Reply::html(self.settings_page(query(url, "msg").as_deref())),
+            ("settings", "" | "/") if is_document => {
+                Reply::html(self.settings_page(query(url, "msg").as_deref()))
+            },
             ("settings", "/save") => {
                 if !self.authorized(url) {
                     return Reply::forbidden();
                 }
                 self.save_settings(url);
                 Reply::redirect_page("arara://settings/?msg=salvo")
+            },
+            ("blocked", _) if is_document => Reply::html(self.blocked_page(url)),
+            ("settings", "/allow") => {
+                // "Permitir este site" na página de bloqueio.
+                if !self.authorized(url) {
+                    return Reply::forbidden();
+                }
+                let Some(host) = query(url, "host").and_then(|h| arara_privacy::arara_shield::normalize(&h))
+                else {
+                    return Reply::bad_request();
+                };
+                if let Ok(mut s) = self.settings.lock() {
+                    s.shield_deny.retain(|d| d != &host);
+                    if !s.shield_allow.contains(&host) {
+                        s.shield_allow.push(host);
+                    }
+                    if let Some(path) = &self.settings_path {
+                        if let Err(e) = s.save(path) {
+                            tracing::error!("não foi possível salvar as configurações: {e}");
+                        }
+                    }
+                }
+                self.notify(UiMessage::Ui(crate::ui::UiAction::SettingsChanged));
+                let back = query(url, "url")
+                    .and_then(|u| Url::parse(&u).ok())
+                    .filter(|u| matches!(u.scheme(), "http" | "https"))
+                    .map_or_else(|| "arara://newtab/".to_owned(), String::from);
+                Reply::redirect_page(&back)
             },
             ("settings", "/clear") => {
                 if !self.authorized(url) {
@@ -169,6 +201,22 @@ impl AraraProtocol {
         s.https_only = checked("https_only");
         s.restore_session = checked("restore");
         s.strip_tracking_params = checked("strip");
+        s.shield_ads = checked("shield_ads");
+        s.shield_tracking = checked("shield_tracking");
+        s.shield_gambling = checked("shield_gambling");
+        s.shield_family = checked("shield_family");
+        let domains = |k: &str| -> Vec<String> {
+            let mut v: Vec<String> = query(url, k)
+                .unwrap_or_default()
+                .split(|c: char| c.is_whitespace() || c == ',')
+                .filter_map(arara_privacy::arara_shield::normalize)
+                .collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        s.shield_allow = domains("shield_allow");
+        s.shield_deny = domains("shield_deny");
         if let Some(path) = &self.settings_path {
             if let Err(e) = s.save(path) {
                 tracing::error!("não foi possível salvar as configurações: {e}");
@@ -183,7 +231,11 @@ impl AraraProtocol {
         let check = |b: bool| if b { "checked" } else { "" };
         let mut options = String::new();
         for e in &self.engines {
-            let sel = if e.keyword == s.search_engine { "selected" } else { "" };
+            let sel = if e.keyword == s.search_engine {
+                "selected"
+            } else {
+                ""
+            };
             options.push_str(&format!(
                 r#"<option value="{}" {sel}>{}</option>"#,
                 escape(&e.keyword),
@@ -206,6 +258,14 @@ impl AraraProtocol {
 <label><input type="checkbox" name="shield" {}> Bloquear rastreadores e anúncios</label>
 <label><input type="checkbox" name="strip" {}> Remover parâmetros de rastreamento dos links (utm_*, fbclid…)</label>
 <label><input type="checkbox" name="https_only" {}> Usar sempre HTTPS (modo só-HTTPS)</label></section>
+<section><h2>AraraShield</h2>
+<p class="hint">Bloqueio por domínio, com as mesmas categorias do app AraraShield.</p>
+<label><input type="checkbox" name="shield_ads" {}> Publicidade e pop-ups</label>
+<label><input type="checkbox" name="shield_tracking" {}> Rastreadores e telemetria</label>
+<label><input type="checkbox" name="shield_gambling" {}> Apostas e cassinos</label>
+<label><input type="checkbox" name="shield_family" {}> Proteção familiar (conteúdo adulto e SafeSearch)</label>
+<label class="block">Sempre permitir (um domínio por linha)<textarea name="shield_allow" rows="4">{}</textarea></label>
+<label class="block">Sempre bloquear (um domínio por linha)<textarea name="shield_deny" rows="4">{}</textarea></label></section>
 <section><h2>Ao iniciar</h2>
 <label><input type="checkbox" name="restore" {}> Reabrir as abas da sessão anterior</label></section>
 <button type="submit">Salvar</button>
@@ -222,14 +282,60 @@ impl AraraProtocol {
             check(s.shield_enabled),
             check(s.strip_tracking_params),
             check(s.https_only),
+            check(s.shield_ads),
+            check(s.shield_tracking),
+            check(s.shield_gambling),
+            check(s.shield_family),
+            escape(&s.shield_allow.join("\n")),
+            escape(&s.shield_deny.join("\n")),
             check(s.restore_session),
         );
         page("Configurações", &body)
     }
 
+    fn blocked_page(&self, url: &Url) -> String {
+        use arara_privacy::arara_shield::Category;
+        let target = query(url, "url").unwrap_or_default();
+        let host = Url::parse(&target)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .unwrap_or_default();
+        let category = query(url, "cat").as_deref().and_then(Category::from_id);
+        let rule = query(url, "rule").unwrap_or_default();
+        let label = category.map_or("Bloqueado", Category::label);
+        // Apostas e adulto não têm atalho de liberação: ficam na proteção
+        // escolhida nas configurações (como no app AraraShield).
+        let allow = match category {
+            Some(c) if !matches!(c, Category::Gambling | Category::Adult) => format!(
+                r#"<form action="arara://settings/allow"><input type="hidden" name="t" value="{}">
+<input type="hidden" name="host" value="{}"><input type="hidden" name="url" value="{}">
+<button type="submit">Permitir este site</button></form>"#,
+                escape(&self.token),
+                escape(&host),
+                escape(&target)
+            ),
+            _ => String::new(),
+        };
+        let body = format!(
+            r#"<main class="blocked"><h1>Site bloqueado pelo AraraShield</h1>
+<p class="host">{}</p>
+<dl><dt>Categoria</dt><dd>{}</dd><dt>Regra</dt><dd>{}</dd></dl>
+<p class="hint">Você pode mudar as categorias e as listas em <a href="arara://settings/">Configurações</a>.</p>
+<p><a href="arara://newtab/">Ir para a página inicial</a></p>{allow}</main>"#,
+            escape(&host),
+            escape(label),
+            escape(&rule),
+        );
+        page("Site bloqueado", &body)
+    }
+
     fn suggest_json(&self, q: &str) -> String {
-        let Some(store) = &self.store else { return "[]".into() };
-        let Ok(store) = store.lock() else { return "[]".into() };
+        let Some(store) = &self.store else {
+            return "[]".into();
+        };
+        let Ok(store) = store.lock() else {
+            return "[]".into();
+        };
         let items = store.suggest(q, 6).unwrap_or_default();
         let list: Vec<_> = items
             .into_iter()
@@ -253,8 +359,17 @@ impl AraraProtocol {
         let mut grid = String::new();
         for site in &sites {
             let host = site.url.host_str().unwrap_or("").trim_start_matches("www.");
-            let name = if site.title.is_empty() { host } else { site.title.as_str() };
-            let letter = name.chars().find(|c| c.is_alphanumeric()).unwrap_or('?').to_uppercase().to_string();
+            let name = if site.title.is_empty() {
+                host
+            } else {
+                site.title.as_str()
+            };
+            let letter = name
+                .chars()
+                .find(|c| c.is_alphanumeric())
+                .unwrap_or('?')
+                .to_uppercase()
+                .to_string();
             grid.push_str(&format!(
                 r#"<a class="site" href="{}"><div class="letter">{}</div><div class="name">{}</div></a>"#,
                 escape(site.url.as_str()),
@@ -295,14 +410,22 @@ document.getElementById("f").addEventListener("submit", async (e) => {{
                 Some(url) => rows.push_str(&format!(
                     r#"<tr><td><a href="{}">{}</a><div class="u">{}</div></td></tr>"#,
                     escape(url.as_str()),
-                    escape(if b.title.is_empty() { url.as_str() } else { &b.title }),
+                    escape(if b.title.is_empty() {
+                        url.as_str()
+                    } else {
+                        &b.title
+                    }),
                     escape(url.as_str())
                 )),
-                None => rows.push_str(&format!("<tr><td><strong>{}</strong></td></tr>", escape(&b.title))),
+                None => rows.push_str(&format!(
+                    "<tr><td><strong>{}</strong></td></tr>",
+                    escape(&b.title)
+                )),
             }
         }
         let table = if rows.is_empty() {
-            r#"<p class="empty">Nenhum favorito ainda. Use a estrela na barra de endereço (⌘D).</p>"#.to_owned()
+            r#"<p class="empty">Nenhum favorito ainda. Use a estrela na barra de endereço (⌘D).</p>"#
+                .to_owned()
         } else {
             format!("<table>{rows}</table>")
         };
@@ -317,7 +440,11 @@ document.getElementById("f").addEventListener("submit", async (e) => {{
             .unwrap_or_default();
         let mut rows = String::new();
         for e in &entries {
-            let title = if e.title.is_empty() { e.url.as_str() } else { e.title.as_str() };
+            let title = if e.title.is_empty() {
+                e.url.as_str()
+            } else {
+                e.title.as_str()
+            };
             rows.push_str(&format!(
                 r#"<tr><td class="time">{}</td><td><a href="{}">{}</a><div class="u">{}</div></td></tr>"#,
                 format_time(e.last_visit),
@@ -354,7 +481,9 @@ impl ProtocolHandler for AraraProtocol {
         let reply = self.handle(&url, is_document);
 
         let response = if reply.status == 404 {
-            Response::network_error(NetworkError::ResourceLoadError("página interna inexistente".into()))
+            Response::network_error(NetworkError::ResourceLoadError(
+                "página interna inexistente".into(),
+            ))
         } else {
             let mut response = Response::new(servo_url, ResourceFetchTiming::new(request.timing_type()));
             *response.body.lock() = ResponseBody::Done(reply.body.into_bytes());
@@ -368,7 +497,10 @@ impl ProtocolHandler for AraraProtocol {
                      style-src 'unsafe-inline' arara:; img-src * data:; connect-src arara:",
                 ),
             );
-            response.headers.insert(http::header::CACHE_CONTROL, http::HeaderValue::from_static("no-store"));
+            response.headers.insert(
+                http::header::CACHE_CONTROL,
+                http::HeaderValue::from_static("no-store"),
+            );
             response.status = HttpStatus::new_raw(reply.status, Vec::new());
             response
         };
@@ -392,19 +524,39 @@ struct Reply {
 
 impl Reply {
     fn html(body: String) -> Self {
-        Reply { status: 200, content_type: "text/html; charset=utf-8", body }
+        Reply {
+            status: 200,
+            content_type: "text/html; charset=utf-8",
+            body,
+        }
     }
     fn text(body: &str) -> Self {
-        Reply { status: 200, content_type: "text/plain; charset=utf-8", body: body.to_owned() }
+        Reply {
+            status: 200,
+            content_type: "text/plain; charset=utf-8",
+            body: body.to_owned(),
+        }
     }
     fn json(body: String) -> Self {
-        Reply { status: 200, content_type: "application/json", body }
+        Reply {
+            status: 200,
+            content_type: "application/json",
+            body,
+        }
     }
     fn forbidden() -> Self {
-        Reply { status: 403, content_type: "text/plain", body: "proibido".into() }
+        Reply {
+            status: 403,
+            content_type: "text/plain",
+            body: "proibido".into(),
+        }
     }
     fn bad_request() -> Self {
-        Reply { status: 400, content_type: "text/plain", body: "requisição inválida".into() }
+        Reply {
+            status: 400,
+            content_type: "text/plain",
+            body: "requisição inválida".into(),
+        }
     }
     /// Página que redireciona (o fetch do Servo não segue `Location` de esquemas próprios).
     fn redirect_page(to: &str) -> Self {
@@ -414,7 +566,11 @@ impl Reply {
         ))
     }
     fn not_found() -> Self {
-        Reply { status: 404, content_type: "text/plain", body: String::new() }
+        Reply {
+            status: 404,
+            content_type: "text/plain",
+            body: String::new(),
+        }
     }
 }
 
@@ -425,8 +581,20 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
+/// Endereço da página de bloqueio para uma navegação barrada.
+pub fn blocked_page_url(target: &Url, block: &arara_privacy::arara_shield::Block) -> Url {
+    let mut page = Url::parse("arara://blocked/").expect("URL fixa válida");
+    page.query_pairs_mut()
+        .append_pair("url", target.as_str())
+        .append_pair("cat", block.category.id())
+        .append_pair("rule", &block.rule);
+    page
+}
+
 fn query(url: &Url, key: &str) -> Option<String> {
-    url.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned())
+    url.query_pairs()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.into_owned())
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -493,7 +661,10 @@ mod tests {
 
     #[test]
     fn escapes_html() {
-        assert_eq!(escape(r#"<a href="x">'&'</a>"#), "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;");
+        assert_eq!(
+            escape(r#"<a href="x">'&'</a>"#),
+            "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;"
+        );
     }
 
     #[test]

@@ -10,6 +10,7 @@ license.workspace = true
 adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 url.workspace = true
 arara-net.workspace = true
+arara-shield.workspace = true
 tracing.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier", "gzip"] }
 

@@ -140,7 +140,9 @@ fn as_url(input: &str) -> Option<Url> {
         return Some(candidate);
     }
 
-    let url::Host::Domain(domain) = host else { return None };
+    let url::Host::Domain(domain) = host else {
+        return None;
+    };
     // Exige um sufixo público conhecido (com, com.br, dev…) para não tratar
     // "arquivo.txt" ou "rust.lang" como site.
     if !domain.contains('.') || !crate::site::has_known_suffix(domain) {

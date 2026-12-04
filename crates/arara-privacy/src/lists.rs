@@ -13,8 +13,40 @@ use std::time::{Duration, SystemTime};
 /// Listas padrão. Licenças: GPLv3 / CC BY-SA 3.0, baixadas pelo usuário (não
 /// redistribuídas no binário).
 pub const DEFAULT_LISTS: &[FilterList] = &[
-    FilterList { name: "easylist", url: "https://easylist.to/easylist/easylist.txt" },
-    FilterList { name: "easyprivacy", url: "https://easylist.to/easylist/easyprivacy.txt" },
+    FilterList {
+        name: "easylist",
+        url: "https://easylist.to/easylist/easylist.txt",
+    },
+    FilterList {
+        name: "easyprivacy",
+        url: "https://easylist.to/easylist/easyprivacy.txt",
+    },
+];
+
+/// Listas de domínios do AraraShield (as mesmas fontes do app Android, mais
+/// as listas de apostas e adulto do StevenBlack). O prefixo do nome define a
+/// categoria (ver `arara_shield::ListKind`). Baixadas para `<perfil>/shield-lists/`.
+pub const SHIELD_LISTS: &[FilterList] = &[
+    FilterList {
+        name: "ads-stevenblack",
+        url: "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
+    },
+    FilterList {
+        name: "ads-peterlowe",
+        url: "https://adguardteam.github.io/HostlistsRegistry/assets/filter_3.txt",
+    },
+    FilterList {
+        name: "ads-turtlecute",
+        url: "https://raw.githubusercontent.com/Turtlecute33/adblocktest/master/src/d3host.txt",
+    },
+    FilterList {
+        name: "gambling-stevenblack",
+        url: "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts",
+    },
+    FilterList {
+        name: "adult-stevenblack",
+        url: "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts",
+    },
 ];
 
 /// Intervalo entre atualizações.
@@ -39,14 +71,19 @@ impl FilterList {
 pub enum UpdateOutcome {
     /// A lista ainda é recente; nada foi baixado.
     Fresh,
-    Updated { rules: usize },
+    Updated {
+        rules: usize,
+    },
     Failed(String),
 }
 
 /// `true` se o arquivo não existe ou é mais velho que `max_age`.
 pub fn is_stale(path: &Path, max_age: Duration, now: SystemTime) -> bool {
     match fs::metadata(path).and_then(|m| m.modified()) {
-        Ok(modified) => now.duration_since(modified).map(|age| age > max_age).unwrap_or(false),
+        Ok(modified) => now
+            .duration_since(modified)
+            .map(|age| age > max_age)
+            .unwrap_or(false),
         Err(_) => true,
     }
 }
@@ -122,10 +159,19 @@ pub fn fetch_https(url: &str) -> Result<String, String> {
     Ok(body)
 }
 
-/// Atualiza todas as listas padrão; devolve `true` se alguma mudou.
+/// Atualiza as listas de filtros padrão; devolve `true` se alguma mudou.
 pub fn update_all(dir: &Path) -> bool {
+    update_lists(DEFAULT_LISTS, dir)
+}
+
+/// Atualiza as listas de domínios do AraraShield; `true` se alguma mudou.
+pub fn update_shield_lists(dir: &Path) -> bool {
+    update_lists(SHIELD_LISTS, dir)
+}
+
+fn update_lists(lists: &[FilterList], dir: &Path) -> bool {
     let mut changed = false;
-    for list in DEFAULT_LISTS {
+    for list in lists {
         match update_with(list, dir, SystemTime::now(), fetch_https) {
             UpdateOutcome::Updated { rules } => {
                 tracing::info!("lista {} atualizada: {rules} regras", list.name);
@@ -160,7 +206,10 @@ mod tests {
     #[test]
     fn downloads_when_missing_and_skips_when_fresh() {
         let dir = tempfile::tempdir().unwrap();
-        let list = FilterList { name: "teste", url: "https://exemplo.test/lista.txt" };
+        let list = FilterList {
+            name: "teste",
+            url: "https://exemplo.test/lista.txt",
+        };
         let now = SystemTime::now();
         let out = update_with(&list, dir.path(), now, |_| Ok(big_list()));
         assert_eq!(out, UpdateOutcome::Updated { rules: 200 });
@@ -172,7 +221,10 @@ mod tests {
     #[test]
     fn bad_download_keeps_previous_list() {
         let dir = tempfile::tempdir().unwrap();
-        let list = FilterList { name: "teste", url: "https://exemplo.test/lista.txt" };
+        let list = FilterList {
+            name: "teste",
+            url: "https://exemplo.test/lista.txt",
+        };
         update_with(&list, dir.path(), SystemTime::now(), |_| Ok(big_list()));
         let later = SystemTime::now() + MAX_AGE + Duration::from_secs(60);
         let out = update_with(&list, dir.path(), later, |_| Ok("<html>erro</html>".into()));

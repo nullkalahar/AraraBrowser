@@ -61,7 +61,10 @@ impl Tab {
             return self.title.trim().to_owned();
         }
         match &self.url {
-            Some(url) => url.host_str().map(str::to_owned).unwrap_or_else(|| url.to_string()),
+            Some(url) => url
+                .host_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| url.to_string()),
             None => "Nova aba".to_owned(),
         }
     }
@@ -234,7 +237,9 @@ impl TabStrip {
 
     /// Move uma aba para `to`, respeitando a fronteira entre fixadas e não fixadas.
     pub fn move_tab(&mut self, id: TabId, to: usize) -> bool {
-        let Some(from) = self.index_of(id) else { return false };
+        let Some(from) = self.index_of(id) else {
+            return false;
+        };
         let tab = self.tabs.remove(from);
         let pinned = self.pinned_count();
         let to = if tab.pinned {
@@ -248,7 +253,9 @@ impl TabStrip {
 
     /// Fixa ou desafixa uma aba, levando-a para a fronteira correta.
     pub fn set_pinned(&mut self, id: TabId, pinned: bool) -> bool {
-        let Some(from) = self.index_of(id) else { return false };
+        let Some(from) = self.index_of(id) else {
+            return false;
+        };
         if self.tabs[from].pinned == pinned {
             return true;
         }

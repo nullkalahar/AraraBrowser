@@ -1,0 +1,9 @@
+# AraraShield: domínio de apostas vira a página de bloqueio; configurações mostram as categorias.
+wait 3
+navigate https://www.betano.com/
+wait 3
+screenshot target/e2e/ararashield-blocked.png
+command {"cmd":"show-settings"}
+wait 2
+screenshot target/e2e/ararashield-settings.png
+quit

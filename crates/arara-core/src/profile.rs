@@ -28,12 +28,20 @@ impl Profile {
         }
         let dir = root.join(name);
         fs::create_dir_all(&dir)?;
-        Ok(Profile { name: name.to_owned(), dir, ephemeral: false })
+        Ok(Profile {
+            name: name.to_owned(),
+            dir,
+            ephemeral: false,
+        })
     }
 
     /// Perfil privativo: aponta para um diretório temporário apagado ao sair.
     pub fn ephemeral(tmp_dir: PathBuf) -> Self {
-        Profile { name: "privativo".into(), dir: tmp_dir, ephemeral: true }
+        Profile {
+            name: "privativo".into(),
+            dir: tmp_dir,
+            ephemeral: true,
+        }
     }
 
     pub fn history_db(&self) -> PathBuf {
@@ -80,7 +88,9 @@ fn is_valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && !name.starts_with('.')
-        && name.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' '))
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' '))
 }
 
 #[cfg(test)]

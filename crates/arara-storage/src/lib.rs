@@ -157,8 +157,9 @@ impl Store {
              ON CONFLICT(url) DO UPDATE SET title = COALESCE(?2, places.title)",
             params![url.as_str(), title],
         )?;
-        let place_id: i64 =
-            tx.query_row("SELECT id FROM places WHERE url = ?1", [url.as_str()], |r| r.get(0))?;
+        let place_id: i64 = tx.query_row("SELECT id FROM places WHERE url = ?1", [url.as_str()], |r| {
+            r.get(0)
+        })?;
         tx.execute(
             "INSERT INTO visits (place_id, visited_at, typed) VALUES (?1, ?2, ?3)",
             params![place_id, at, typed],
@@ -196,13 +197,18 @@ impl Store {
             .map(|(at, typed)| recency_weight(now - at) * if *typed { 2.0 } else { 1.0 })
             .sum();
         let frecency = total as f64 * points / samples.len() as f64;
-        conn.execute("UPDATE places SET frecency = ?2 WHERE id = ?1", params![place_id, frecency])?;
+        conn.execute(
+            "UPDATE places SET frecency = ?2 WHERE id = ?1",
+            params![place_id, frecency],
+        )?;
         Ok(())
     }
 
     pub fn set_title(&self, url: &Url, title: &str) -> Result<()> {
-        self.conn
-            .execute("UPDATE places SET title = ?2 WHERE url = ?1", params![url.as_str(), title])?;
+        self.conn.execute(
+            "UPDATE places SET title = ?2 WHERE url = ?1",
+            params![url.as_str(), title],
+        )?;
         Ok(())
     }
 
@@ -219,7 +225,12 @@ impl Store {
         })?;
         rows.map(|row| {
             let (url, title, visit_count, last_visit) = row?;
-            Ok(HistoryEntry { url: parse_url(url)?, title, visit_count, last_visit })
+            Ok(HistoryEntry {
+                url: parse_url(url)?,
+                title,
+                visit_count,
+                last_visit,
+            })
         })
         .collect()
     }
@@ -241,7 +252,8 @@ impl Store {
     }
 
     pub fn delete_url(&self, url: &Url) -> Result<()> {
-        self.conn.execute("DELETE FROM places WHERE url = ?1", [url.as_str()])?;
+        self.conn
+            .execute("DELETE FROM places WHERE url = ?1", [url.as_str()])?;
         Ok(())
     }
 
@@ -272,12 +284,23 @@ impl Store {
              ORDER BY score DESC LIMIT ?5",
         )?;
         let rows = stmt.query_map(
-            params![anywhere, host_prefix_https, host_prefix_www, host_prefix_http, limit as i64],
+            params![
+                anywhere,
+                host_prefix_https,
+                host_prefix_www,
+                host_prefix_http,
+                limit as i64
+            ],
             |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?;
         rows.map(|row| {
             let (url, title, bookmarked, score) = row?;
-            Ok(Suggestion { url: parse_url(url)?, title, bookmarked, score })
+            Ok(Suggestion {
+                url: parse_url(url)?,
+                title,
+                bookmarked,
+                score,
+            })
         })
         .collect()
     }
@@ -293,7 +316,12 @@ impl Store {
         })?;
         rows.map(|row| {
             let (url, title, visit_count, last_visit) = row?;
-            Ok(HistoryEntry { url: parse_url(url)?, title, visit_count, last_visit })
+            Ok(HistoryEntry {
+                url: parse_url(url)?,
+                title,
+                visit_count,
+                last_visit,
+            })
         })
         .collect()
     }
@@ -317,7 +345,11 @@ impl Store {
     pub fn bookmark_for(&self, url: &Url) -> Result<Option<i64>> {
         Ok(self
             .conn
-            .query_row("SELECT id FROM bookmarks WHERE url = ?1 LIMIT 1", [url.as_str()], |r| r.get(0))
+            .query_row(
+                "SELECT id FROM bookmarks WHERE url = ?1 LIMIT 1",
+                [url.as_str()],
+                |r| r.get(0),
+            )
             .optional()?)
     }
 
@@ -345,11 +377,21 @@ impl Store {
             "SELECT id, parent_id, title, url FROM bookmarks WHERE parent_id IS ?1 ORDER BY position",
         )?;
         let rows = stmt.query_map([parent_id], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?, r.get::<_, Option<String>>(3)?))
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
         })?;
         rows.map(|row| {
             let (id, parent_id, title, url) = row?;
-            Ok(Bookmark { id, parent_id, title, url: url.map(parse_url).transpose()? })
+            Ok(Bookmark {
+                id,
+                parent_id,
+                title,
+                url: url.map(parse_url).transpose()?,
+            })
         })
         .collect()
     }
@@ -371,8 +413,14 @@ mod tests {
     fn migrations_apply_once() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("h.sqlite");
-        assert_eq!(Store::open(&path).unwrap().schema_version().unwrap(), MIGRATIONS.len());
-        assert_eq!(Store::open(&path).unwrap().schema_version().unwrap(), MIGRATIONS.len());
+        assert_eq!(
+            Store::open(&path).unwrap().schema_version().unwrap(),
+            MIGRATIONS.len()
+        );
+        assert_eq!(
+            Store::open(&path).unwrap().schema_version().unwrap(),
+            MIGRATIONS.len()
+        );
     }
 
     #[test]
@@ -400,10 +448,14 @@ mod tests {
         let s = Store::in_memory().unwrap();
         let now = now_secs();
         let old = now - 200 * 86_400;
-        s.record_visit_at(&u("https://github.com/"), Some("GitHub"), true, now).unwrap();
-        s.record_visit_at(&u("https://github.com/"), None, false, now).unwrap();
-        s.record_visit_at(&u("https://gitlab.com/"), Some("GitLab"), false, old).unwrap();
-        s.record_visit_at(&u("https://exemplo.com/git"), Some("x"), false, now).unwrap();
+        s.record_visit_at(&u("https://github.com/"), Some("GitHub"), true, now)
+            .unwrap();
+        s.record_visit_at(&u("https://github.com/"), None, false, now)
+            .unwrap();
+        s.record_visit_at(&u("https://gitlab.com/"), Some("GitLab"), false, old)
+            .unwrap();
+        s.record_visit_at(&u("https://exemplo.com/git"), Some("x"), false, now)
+            .unwrap();
         let sugg = s.suggest("git", 10).unwrap();
         assert_eq!(sugg[0].url.as_str(), "https://github.com/");
         assert_eq!(sugg.len(), 3);
@@ -432,10 +484,15 @@ mod tests {
     fn bookmark_folders() {
         let s = Store::in_memory().unwrap();
         let folder = s.add_bookmark(None, "Rust", None).unwrap();
-        s.add_bookmark(Some(folder), "Servo", Some(&u("https://servo.org/"))).unwrap();
-        s.add_bookmark(Some(folder), "Docs", Some(&u("https://doc.rust-lang.org/"))).unwrap();
+        s.add_bookmark(Some(folder), "Servo", Some(&u("https://servo.org/")))
+            .unwrap();
+        s.add_bookmark(Some(folder), "Docs", Some(&u("https://doc.rust-lang.org/")))
+            .unwrap();
         let children = s.bookmarks_in(Some(folder)).unwrap();
-        assert_eq!(children.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(), ["Servo", "Docs"]);
+        assert_eq!(
+            children.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(),
+            ["Servo", "Docs"]
+        );
         s.remove_bookmark(folder).unwrap();
         assert!(s.bookmarks_in(Some(folder)).unwrap().is_empty());
     }
@@ -444,8 +501,10 @@ mod tests {
     fn clear_history_keeps_older_visits() {
         let s = Store::in_memory().unwrap();
         let now = now_secs();
-        s.record_visit_at(&u("https://velho.com/"), None, false, now - 10_000).unwrap();
-        s.record_visit_at(&u("https://novo.com/"), None, false, now).unwrap();
+        s.record_visit_at(&u("https://velho.com/"), None, false, now - 10_000)
+            .unwrap();
+        s.record_visit_at(&u("https://novo.com/"), None, false, now)
+            .unwrap();
         s.clear_history_since(now - 60).unwrap();
         let h = s.history(None, 10).unwrap();
         assert_eq!(h.len(), 1);

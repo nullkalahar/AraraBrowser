@@ -15,7 +15,10 @@ pub struct HttpsFirst {
 
 impl HttpsFirst {
     pub fn new(enabled: bool) -> Self {
-        HttpsFirst { enabled, exceptions: HashSet::new() }
+        HttpsFirst {
+            enabled,
+            exceptions: HashSet::new(),
+        }
     }
 
     pub fn enabled(&self) -> bool {
@@ -71,8 +74,14 @@ mod tests {
     #[test]
     fn upgrades_public_http() {
         let p = HttpsFirst::new(true);
-        assert_eq!(up(&p, "http://exemplo.com/a?b").as_deref(), Some("https://exemplo.com/a?b"));
-        assert_eq!(up(&p, "http://exemplo.com:80/").as_deref(), Some("https://exemplo.com/"));
+        assert_eq!(
+            up(&p, "http://exemplo.com/a?b").as_deref(),
+            Some("https://exemplo.com/a?b")
+        );
+        assert_eq!(
+            up(&p, "http://exemplo.com:80/").as_deref(),
+            Some("https://exemplo.com/")
+        );
         assert_eq!(up(&p, "https://exemplo.com/"), None);
     }
 

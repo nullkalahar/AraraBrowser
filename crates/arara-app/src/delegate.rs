@@ -27,7 +27,10 @@ pub enum EngineEvent {
     LoadStatus(WebViewId, LoadStatus),
     HistoryChanged(WebViewId),
     CursorChanged(Cursor),
-    NewWebView { opener: WebViewId, webview: WebView },
+    NewWebView {
+        opener: WebViewId,
+        webview: WebView,
+    },
     Closed(WebViewId),
     Crashed(WebViewId, String),
     Blocked(WebViewId),
@@ -58,6 +61,19 @@ impl ContentDelegate {
         // Garante que o loop principal processe a fila.
         self.window.request_redraw();
     }
+}
+
+/// Documento que se troca por `target` (página de bloqueio ou busca segura).
+fn replace_document(target: &Url) -> String {
+    // JSON de uma URL já serializada é uma string JS segura; `<` vira \u003c
+    // para não fechar o <script>.
+    let js = serde_json::to_string(target.as_str())
+        .unwrap_or_default()
+        .replace('<', "\\u003c");
+    format!(
+        "<!DOCTYPE html><meta charset=utf-8><title>AraraShield</title>\
+         <script>location.replace({js})</script>"
+    )
 }
 
 fn resource_type(destination: &str, main_frame: bool) -> ResourceType {
@@ -127,8 +143,29 @@ impl WebViewDelegate for ContentDelegate {
             .lock()
             .map(|s| (s.strip_tracking_params, s.https_only))
             .unwrap_or((true, false));
+        // AraraShield: domínio bloqueado vira a página de bloqueio.
+        let (blocked, safe) = {
+            let shield = self.shield.borrow();
+            (
+                shield.check_navigation(&request.url),
+                shield.safe_search(&request.url),
+            )
+        };
+        if let Some(block) = blocked {
+            tracing::info!("navegação bloqueada ({:?}): {}", block.category, request.url);
+            self.blocked_total.fetch_add(1, Ordering::Relaxed);
+            let page = crate::protocol::blocked_page_url(&request.url, &block);
+            request.deny();
+            self.push(EngineEvent::Redirect(webview.id(), page));
+            return;
+        }
         let mut target = request.url.clone();
         let mut changed = false;
+        // Proteção familiar: SafeSearch forçado nas buscas.
+        if let Some(safe) = safe {
+            target = safe;
+            changed = true;
+        }
         // Navegações de topo perdem parâmetros de rastreamento (utm_*, fbclid…).
         if strip {
             if let Some(clean) = arara_privacy::strip_tracking_params(&target) {
@@ -153,13 +190,18 @@ impl WebViewDelegate for ContentDelegate {
 
     fn request_create_new(&self, parent: WebView, request: CreateNewWebViewRequest) {
         // `window.open` e links com `target=_blank` viram uma nova aba.
-        let Some(me) = self.me.borrow().upgrade() else { return };
+        let Some(me) = self.me.borrow().upgrade() else {
+            return;
+        };
         let webview = request
             .builder(self.content_ctx.clone())
             .hidpi_scale_factor(euclid::Scale::new(self.hidpi))
             .delegate(me)
             .build();
-        self.push(EngineEvent::NewWebView { opener: parent.id(), webview });
+        self.push(EngineEvent::NewWebView {
+            opener: parent.id(),
+            webview,
+        });
     }
 
     fn load_web_resource(&self, webview: WebView, load: WebResourceLoad) {
@@ -168,7 +210,34 @@ impl WebViewDelegate for ContentDelegate {
         let destination = format!("{:?}", request.destination);
         let kind = resource_type(&destination, request.is_for_main_frame);
         if kind == ResourceType::Document {
-            // Documentos de topo são tratados em `request_navigation`.
+            // Documento de topo: toda carga passa aqui, inclusive as iniciadas
+            // pela omnibox e os redirecionamentos do servidor, que não passam
+            // por `request_navigation`.
+            let (blocked, safe) = {
+                let shield = self.shield.borrow();
+                (shield.check_navigation(&url), shield.safe_search(&url))
+            };
+            let target = match (blocked, safe) {
+                (Some(block), _) => {
+                    tracing::info!("navegação bloqueada ({:?}): {url}", block.category);
+                    self.blocked_total.fetch_add(1, Ordering::Relaxed);
+                    crate::protocol::blocked_page_url(&url, &block)
+                },
+                (None, Some(safe)) => safe,
+                (None, None) => return,
+            };
+            // Cancelar e chamar `load()` em seguida perde a nova carga (corrida
+            // no Servo 0.8). Em vez disso, respondemos com um documento mínimo
+            // que se substitui pelo destino, sem deixar entrada no histórico.
+            // Ele não leva o token da UI: roda na origem do site bloqueado.
+            let mut headers = http::HeaderMap::new();
+            headers.insert(
+                http::header::CONTENT_TYPE,
+                http::HeaderValue::from_static("text/html; charset=utf-8"),
+            );
+            let mut intercepted = load.intercept(WebResourceResponse::new(url).headers(headers));
+            intercepted.send_body_data(replace_document(&target).into_bytes());
+            intercepted.finish();
             return;
         }
         let page = webview.url();
@@ -176,10 +245,8 @@ impl WebViewDelegate for ContentDelegate {
         if let Decision::Block { .. } = decision {
             tracing::debug!("bloqueado: {url}");
             self.blocked_total.fetch_add(1, Ordering::Relaxed);
-            load.intercept(
-                WebResourceResponse::new(url).status_code(http::StatusCode::FORBIDDEN),
-            )
-            .cancel();
+            load.intercept(WebResourceResponse::new(url).status_code(http::StatusCode::FORBIDDEN))
+                .cancel();
             self.push(EngineEvent::Blocked(webview.id()));
         }
     }

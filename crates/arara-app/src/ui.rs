@@ -18,21 +18,36 @@ pub enum UiAction {
     /// A UI terminou de carregar e pode receber estado.
     UiReady,
     /// Texto digitado na omnibox.
-    Navigate { input: String },
-    Activate { id: u64 },
-    Close { id: u64 },
-    Pin { id: u64, pinned: bool },
+    Navigate {
+        input: String,
+    },
+    Activate {
+        id: u64,
+    },
+    Close {
+        id: u64,
+    },
+    Pin {
+        id: u64,
+        pinned: bool,
+    },
     /// A UI precisa de mais (ou menos) altura, ex.: lista de sugestões aberta.
-    UiHeight { px: f32 },
+    UiHeight {
+        px: f32,
+    },
     UiFocus,
     FocusContent,
     ShieldToggle,
     /// As configurações mudaram (enviado pela página `arara://settings`).
     SettingsChanged,
     /// Limpar dados de navegação desde `since` (segundos Unix; 0 = tudo).
-    ClearBrowsingData { since: i64 },
+    ClearBrowsingData {
+        since: i64,
+    },
     /// Abrir o menu principal; `right` é a borda direita do botão (px CSS).
-    ShowMenu { right: f32 },
+    ShowMenu {
+        right: f32,
+    },
     /// A webview de pop-ups terminou de carregar.
     PopupReady,
     /// Resposta a um pop-up (`<select>`, menu de contexto ou diálogo).
@@ -82,22 +97,38 @@ mod tests {
     fn parses_ui_actions_and_commands() {
         assert_eq!(
             parse(r#"{"cmd":"navigate","input":"exemplo.com"}"#),
-            UiMessage::Ui(UiAction::Navigate { input: "exemplo.com".into() })
+            UiMessage::Ui(UiAction::Navigate {
+                input: "exemplo.com".into()
+            })
         );
-        assert_eq!(parse(r#"{"cmd":"activate","id":3}"#), UiMessage::Ui(UiAction::Activate { id: 3 }));
-        assert_eq!(parse(r#"{"cmd":"ui-height","px":200}"#), UiMessage::Ui(UiAction::UiHeight { px: 200.0 }));
+        assert_eq!(
+            parse(r#"{"cmd":"activate","id":3}"#),
+            UiMessage::Ui(UiAction::Activate { id: 3 })
+        );
+        assert_eq!(
+            parse(r#"{"cmd":"ui-height","px":200}"#),
+            UiMessage::Ui(UiAction::UiHeight { px: 200.0 })
+        );
         assert_eq!(parse(r#"{"cmd":"new-tab"}"#), UiMessage::Command(Command::NewTab));
         assert_eq!(parse(r#"{"cmd":"back"}"#), UiMessage::Command(Command::Back));
         assert_eq!(
             parse(r#"{"cmd":"control-response","ok":true,"choice":2}"#),
-            UiMessage::Ui(UiAction::ControlResponse { ok: true, choice: Some(2), value: None })
+            UiMessage::Ui(UiAction::ControlResponse {
+                ok: true,
+                choice: Some(2),
+                value: None
+            })
         );
         assert!(serde_json::from_str::<UiMessage>(r#"{"cmd":"rm-rf"}"#).is_err());
     }
 
     #[test]
     fn state_uses_camel_case() {
-        let json = serde_json::to_string(&UiState { can_back: true, ..Default::default() }).unwrap();
+        let json = serde_json::to_string(&UiState {
+            can_back: true,
+            ..Default::default()
+        })
+        .unwrap();
         assert!(json.contains(r#""canBack":true"#));
         assert!(json.contains(r#""displayUrl":"""#));
     }

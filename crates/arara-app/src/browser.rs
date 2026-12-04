@@ -16,12 +16,12 @@ use arara_net::{OmniboxInput, SearchEngine};
 use arara_privacy::Shield;
 use arara_storage::Store;
 use euclid::{Point2D, Rect, Scale, Size2D};
+use servo::DevicePoint;
 use servo::{
-    Cursor, InputEvent, LoadStatus, MouseButton, MouseButtonAction, MouseButtonEvent,
-    MouseLeftViewportEvent, MouseMoveEvent, OffscreenRenderingContext, RenderingContext, Servo,
-    WebView, WebViewBuilder, WebViewId, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
+    Cursor, InputEvent, LoadStatus, MouseButton, MouseButtonAction, MouseButtonEvent, MouseLeftViewportEvent,
+    MouseMoveEvent, OffscreenRenderingContext, RenderingContext, Servo, WebView, WebViewBuilder, WebViewId,
+    WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
 };
-use servo::{DevicePoint};
 use url::Url;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, KeyEvent, MouseScrollDelta};
@@ -48,6 +48,21 @@ pub struct BrowserConfig {
 }
 
 /// Resultados de trabalho feito em segundo plano.
+/// Aplica ao bloqueador as escolhas do usuário (interruptores, sites
+/// desligados, categorias do AraraShield e listas próprias).
+pub fn apply_shield_settings(shield: &mut Shield, s: &Settings) {
+    shield.set_enabled(s.shield_enabled);
+    shield.set_disabled_sites(s.shield_disabled_sites.iter().cloned());
+    let domains = shield.domains_mut();
+    domains.set_categories(arara_privacy::arara_shield::Categories {
+        advertising: s.shield_ads,
+        tracking: s.shield_tracking,
+        gambling: s.shield_gambling,
+        adult: s.shield_family,
+    });
+    domains.set_user_lists(s.shield_allow.iter().cloned(), s.shield_deny.iter().cloned());
+}
+
 pub enum Background {
     /// Novo bloqueador (listas completas carregadas ou atualizadas).
     Shield(Shield),
@@ -119,7 +134,14 @@ impl Browser {
         ui_messages: Receiver<UiMessage>,
         background: Receiver<Background>,
     ) -> Self {
-        let Shared { store, shield, engines, settings, settings_path, blocked_total } = shared;
+        let Shared {
+            store,
+            shield,
+            engines,
+            settings,
+            settings_path,
+            blocked_total,
+        } = shared;
         let size = window.inner_size();
         let hidpi = window.scale_factor() as f32;
         let ui_h = (TOOLBAR_CSS_HEIGHT * hidpi).round() as u32;
@@ -131,7 +153,11 @@ impl Browser {
 
         let events: EventQueue = Rc::new(RefCell::new(VecDeque::new()));
 
-        let ui_delegate = Rc::new(UiDelegate { window: window.clone(), events: events.clone(), popup: false });
+        let ui_delegate = Rc::new(UiDelegate {
+            window: window.clone(),
+            events: events.clone(),
+            popup: false,
+        });
         let ui_webview = WebViewBuilder::new(&servo, ui_ctx.clone())
             .url(Url::parse("arara://ui/toolbar.html").expect("URL fixa"))
             .hidpi_scale_factor(Scale::new(hidpi))
@@ -142,7 +168,11 @@ impl Browser {
         // Webview dos pop-ups (<select>, menus, diálogos): criada uma vez e
         // redimensionada a cada uso, para abrir sem atraso.
         let popup_ctx = Rc::new(window_ctx.offscreen_context(PhysicalSize::new(320, 240)));
-        let popup_delegate = Rc::new(UiDelegate { window: window.clone(), events: events.clone(), popup: true });
+        let popup_delegate = Rc::new(UiDelegate {
+            window: window.clone(),
+            events: events.clone(),
+            popup: true,
+        });
         let popup_webview = WebViewBuilder::new(&servo, popup_ctx.clone())
             .url(Url::parse("arara://ui/popup.html").expect("URL fixa"))
             .hidpi_scale_factor(Scale::new(hidpi))
@@ -316,7 +346,11 @@ impl Browser {
                 webview.set_focused(false);
             }
         }
-        let is_new_tab = self.tabs.get(id).and_then(|t| t.url.as_ref()).is_none_or(is_new_tab_url);
+        let is_new_tab = self
+            .tabs
+            .get(id)
+            .and_then(|t| t.url.as_ref())
+            .is_none_or(is_new_tab_url);
         if is_new_tab {
             self.focus_location();
         }
@@ -358,7 +392,9 @@ impl Browser {
     // ------------------------------------------------------------------
 
     fn navigate_input(&mut self, input: &str) {
-        let Some(result) = arara_net::classify(input, &self.engines) else { return };
+        let Some(result) = arara_net::classify(input, &self.engines) else {
+            return;
+        };
         let url = result.url().clone();
         let id = match self.tabs.active_id() {
             Some(id) => id,
@@ -392,7 +428,8 @@ impl Browser {
         }
         self.ui_webview.set_focused(true);
         if self.ui_ready {
-            self.ui_webview.evaluate_javascript("window.arara && arara.focusLocation()", |_| {});
+            self.ui_webview
+                .evaluate_javascript("window.arara && arara.focusLocation()", |_| {});
         }
     }
 
@@ -536,7 +573,7 @@ impl Browser {
             let engine = self.engines.remove(pos);
             self.engines.insert(0, engine);
         }
-        self.shield.borrow_mut().set_enabled(s.shield_enabled);
+        apply_shield_settings(&mut self.shield.borrow_mut(), &s);
         self.ui_dirty = true;
     }
 
@@ -555,8 +592,11 @@ impl Browser {
             // "Todo o período": também cookies e armazenamento dos sites.
             let manager = self.servo.site_data_manager();
             manager.clear_cookies(None);
-            let sites: Vec<String> =
-                manager.site_data(servo::StorageType::all()).iter().map(|s| s.name().to_owned()).collect();
+            let sites: Vec<String> = manager
+                .site_data(servo::StorageType::all())
+                .iter()
+                .map(|s| s.name().to_owned())
+                .collect();
             let refs: Vec<&str> = sites.iter().map(String::as_str).collect();
             manager.clear_site_data(&refs, servo::StorageType::all());
         }
@@ -567,7 +607,9 @@ impl Browser {
     }
 
     fn toggle_shield_for_active(&mut self) {
-        let Some(url) = self.tabs.active().and_then(|t| t.url.clone()) else { return };
+        let Some(url) = self.tabs.active().and_then(|t| t.url.clone()) else {
+            return;
+        };
         let disabled = {
             let mut shield = self.shield.borrow_mut();
             let on = shield.site_enabled(&url);
@@ -599,10 +641,8 @@ impl Browser {
         }
         while let Ok(Background::Shield(mut shield)) = self.background.try_recv() {
             // Mantém as escolhas do usuário ao trocar o motor de filtros.
-            {
-                let current = self.shield.borrow();
-                shield.set_enabled(current.enabled());
-                shield.set_disabled_sites(current.disabled_sites());
+            if let Ok(s) = self.settings.lock() {
+                apply_shield_settings(&mut shield, &s);
             }
             *self.shield.borrow_mut() = shield;
         }
@@ -663,7 +703,9 @@ impl Browser {
                 }
             },
             EngineEvent::LoadStatus(wv, status) => {
-                let Some(id) = self.by_webview.get(&wv).copied() else { return };
+                let Some(id) = self.by_webview.get(&wv).copied() else {
+                    return;
+                };
                 let loading = status != LoadStatus::Complete;
                 if status == LoadStatus::Started {
                     self.tabs.update(id, |t| t.blocked_requests = 0);
@@ -762,7 +804,10 @@ impl Browser {
                 UiAction::SettingsChanged => self.apply_settings(),
                 UiAction::ClearBrowsingData { since } => self.clear_browsing_data(since),
                 UiAction::ControlResponse { ok, choice, value } => {
-                    let command = self.popup.take().and_then(|popup| popup.respond(ok, choice, value));
+                    let command = self
+                        .popup
+                        .take()
+                        .and_then(|popup| popup.respond(ok, choice, value));
                     self.popup_webview.hide();
                     self.focus_content();
                     if let Some(command) = command {
@@ -789,7 +834,11 @@ impl Browser {
     fn show_control(&mut self, webview: WebViewId, control: servo::EmbedderControl) {
         // Só a aba ativa pode abrir pop-ups; os demais são respondidos por padrão.
         let is_active = self.by_webview.get(&webview).copied() == self.tabs.active_id();
-        tracing::debug!(is_active, popup_ready = self.popup_ready, "controle pedido pela página");
+        tracing::debug!(
+            is_active,
+            popup_ready = self.popup_ready,
+            "controle pedido pela página"
+        );
         if !is_active || !self.popup_ready {
             return;
         }
@@ -846,7 +895,9 @@ impl Browser {
         );
         self.popup_webview.resize(size);
         match serde_json::to_string(&popup.payload) {
-            Ok(json) => self.popup_webview.evaluate_javascript(format!("arara.show({json})"), |_| {}),
+            Ok(json) => self
+                .popup_webview
+                .evaluate_javascript(format!("arara.show({json})"), |_| {}),
             Err(e) => tracing::error!("pop-up não serializável: {e}"),
         }
         self.popup_webview.show();
@@ -914,7 +965,9 @@ impl Browser {
                 })
                 .collect(),
             display_url,
-            secure: url.as_ref().is_some_and(|u| matches!(u.scheme(), "https" | "arara")),
+            secure: url
+                .as_ref()
+                .is_some_and(|u| matches!(u.scheme(), "https" | "arara")),
             loading: active.is_some_and(|t| t.loading),
             can_back: active.is_some_and(|t| t.can_go_back),
             can_forward: active.is_some_and(|t| t.can_go_forward),
@@ -933,7 +986,11 @@ impl Browser {
 
     fn update_window_title(&self) {
         let title = self.tabs.active().map(|t| t.display_title()).unwrap_or_default();
-        let suffix = if self.private { "Arara (privativo)" } else { "Arara" };
+        let suffix = if self.private {
+            "Arara (privativo)"
+        } else {
+            "Arara"
+        };
         if title.is_empty() {
             self.window.set_title(suffix);
         } else {
@@ -946,9 +1003,15 @@ impl Browser {
         if self.private || self.profile.ephemeral {
             return;
         }
-        let size = self.window.inner_size().to_logical::<u32>(self.window.scale_factor());
+        let size = self
+            .window
+            .inner_size()
+            .to_logical::<u32>(self.window.scale_factor());
         let session = Session {
-            windows: vec![WindowSnapshot::capture(&self.tabs, Some((size.width, size.height)))],
+            windows: vec![WindowSnapshot::capture(
+                &self.tabs,
+                Some((size.width, size.height)),
+            )],
             clean_exit,
             ..Default::default()
         };
@@ -1007,7 +1070,10 @@ impl Browser {
         // Coordenadas OpenGL: origem no canto inferior esquerdo.
         if self.active_webview().is_some() {
             if let Some(blit) = self.content_ctx.render_to_parent_callback() {
-                blit(&gl, Rect::new(Point2D::new(0, 0), Size2D::new(w, (h - toolbar).max(1))));
+                blit(
+                    &gl,
+                    Rect::new(Point2D::new(0, 0), Size2D::new(w, (h - toolbar).max(1))),
+                );
             }
         }
         // A UI é desenhada por último: a lista de sugestões fica sobre o conteúdo.
@@ -1030,11 +1096,16 @@ impl Browser {
     /// Salva a imagem da janela (já composta, antes do `present`) se a
     /// captura agendada venceu. Usado em testes automatizados e no CI.
     fn take_scheduled_screenshot(&mut self, w: i32, h: i32) {
-        let due = self.screenshot.as_ref().is_some_and(|(_, at, _)| std::time::Instant::now() >= *at);
+        let due = self
+            .screenshot
+            .as_ref()
+            .is_some_and(|(_, at, _)| std::time::Instant::now() >= *at);
         if !due {
             return;
         }
-        let Some((path, _, quit_after)) = self.screenshot.take() else { return };
+        let Some((path, _, quit_after)) = self.screenshot.take() else {
+            return;
+        };
         let rect = servo::DeviceIntRect::from_size(servo::DeviceIntSize::new(w, h));
         match self.window_ctx.read_to_image(rect) {
             Some(image) => match image.save(&path) {
@@ -1084,7 +1155,11 @@ impl Browser {
 
     /// Pede uma nova pintura se há captura agendada vencida.
     pub fn tick(&mut self) {
-        if self.screenshot.as_ref().is_some_and(|(_, at, _)| std::time::Instant::now() >= *at) {
+        if self
+            .screenshot
+            .as_ref()
+            .is_some_and(|(_, at, _)| std::time::Instant::now() >= *at)
+        {
             self.window.request_redraw();
         }
     }
@@ -1096,23 +1171,32 @@ impl Browser {
     /// Ponto do cursor relativo à webview sob ele.
     fn target_at(&self, pos: PhysicalPosition<f64>) -> (bool, DevicePoint) {
         let y = pos.y as f32;
-        let in_ui = y < self.ui_px() as f32 && (y < self.toolbar_px() as f32 || self.ui_css_height > TOOLBAR_CSS_HEIGHT);
+        let in_ui = y < self.ui_px() as f32
+            && (y < self.toolbar_px() as f32 || self.ui_css_height > TOOLBAR_CSS_HEIGHT);
         if in_ui {
             (true, DevicePoint::new(pos.x as f32, y))
         } else {
-            (false, DevicePoint::new(pos.x as f32, y - self.toolbar_px() as f32))
+            (
+                false,
+                DevicePoint::new(pos.x as f32, y - self.toolbar_px() as f32),
+            )
         }
     }
 
     pub fn cursor_moved(&mut self, pos: PhysicalPosition<f64>) {
         self.cursor = pos;
         if let Some(point) = self.point_in_popup(pos) {
-            self.popup_webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(point.into())));
+            self.popup_webview
+                .notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(point.into())));
             return;
         }
         let (in_ui, point) = self.target_at(pos);
         if in_ui != self.pointer_in_ui {
-            let left = if in_ui { self.active_webview().cloned() } else { Some(self.ui_webview.clone()) };
+            let left = if in_ui {
+                self.active_webview().cloned()
+            } else {
+                Some(self.ui_webview.clone())
+            };
             if let Some(w) = left {
                 w.notify_input_event(InputEvent::MouseLeftViewport(MouseLeftViewportEvent::default()));
             }
@@ -1133,11 +1217,12 @@ impl Browser {
                     ElementState::Pressed => MouseButtonAction::Down,
                     ElementState::Released => MouseButtonAction::Up,
                 };
-                self.popup_webview.notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
-                    action,
-                    MouseButton::Primary,
-                    point.into(),
-                )));
+                self.popup_webview
+                    .notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
+                        action,
+                        MouseButton::Primary,
+                        point.into(),
+                    )));
                 return;
             }
             let modal = self.popup.as_ref().is_some_and(Popup::is_modal);
@@ -1182,7 +1267,8 @@ impl Browser {
                 }
             } else if self.ui_focused {
                 // Clicar no conteúdo tira o foco da omnibox.
-                self.ui_webview.evaluate_javascript("document.activeElement && document.activeElement.blur()", |_| {});
+                self.ui_webview
+                    .evaluate_javascript("document.activeElement && document.activeElement.blur()", |_| {});
                 self.focus_content();
             }
         }
@@ -1197,10 +1283,20 @@ impl Browser {
     pub fn mouse_wheel(&mut self, delta: MouseScrollDelta) {
         let (in_ui, point) = self.target_at(self.cursor);
         let (dx, dy, mode) = match delta {
-            MouseScrollDelta::LineDelta(dx, dy) => ((dx * 76.0) as f64, (dy * 76.0) as f64, WheelMode::DeltaLine),
+            MouseScrollDelta::LineDelta(dx, dy) => {
+                ((dx * 76.0) as f64, (dy * 76.0) as f64, WheelMode::DeltaLine)
+            },
             MouseScrollDelta::PixelDelta(d) => (d.x, d.y, WheelMode::DeltaPixel),
         };
-        let event = InputEvent::Wheel(WheelEvent::new(WheelDelta { x: dx, y: dy, z: 0.0, mode }, point.into()));
+        let event = InputEvent::Wheel(WheelEvent::new(
+            WheelDelta {
+                x: dx,
+                y: dy,
+                z: 0.0,
+                mode,
+            },
+            point.into(),
+        ));
         if in_ui {
             self.ui_webview.notify_input_event(event);
         } else if let Some(w) = self.active_webview() {
@@ -1226,7 +1322,8 @@ impl Browser {
                     "escape" => "Escape",
                     _ => return,
                 };
-                self.popup_webview.evaluate_javascript(format!("arara.key({key:?})"), |_| {});
+                self.popup_webview
+                    .evaluate_javascript(format!("arara.key({key:?})"), |_| {});
             }
             return;
         }
@@ -1255,7 +1352,11 @@ impl Browser {
                     _ => None,
                 };
                 if let Some(action) = action {
-                    let target = if self.ui_focused { Some(self.ui_webview.clone()) } else { self.active_webview().cloned() };
+                    let target = if self.ui_focused {
+                        Some(self.ui_webview.clone())
+                    } else {
+                        self.active_webview().cloned()
+                    };
                     if let Some(w) = target {
                         w.notify_input_event(InputEvent::EditingAction(action));
                     }

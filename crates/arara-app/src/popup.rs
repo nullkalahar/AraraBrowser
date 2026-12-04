@@ -6,7 +6,9 @@
 //! controles do Servo em uma descrição serializável e aplica a resposta.
 
 use serde::Serialize;
-use servo::{ContextMenuAction, ContextMenuItem, EmbedderControl, SelectElementOptionOrOptgroup, SimpleDialog};
+use servo::{
+    ContextMenuAction, ContextMenuItem, EmbedderControl, SelectElementOptionOrOptgroup, SimpleDialog,
+};
 
 const ROW_H: f32 = 30.0;
 const SEP_H: f32 = 9.0;
@@ -80,7 +82,11 @@ pub struct Viewport {
 impl Popup {
     /// Cria o pop-up para um controle. `None` para controles tratados de
     /// outra forma (seletor de arquivo, cor, IME).
-    pub fn for_control(control: EmbedderControl, vp: Viewport, origin: String) -> Result<Self, EmbedderControl> {
+    pub fn for_control(
+        control: EmbedderControl,
+        vp: Viewport,
+        origin: String,
+    ) -> Result<Self, EmbedderControl> {
         match &control {
             EmbedderControl::SelectElement(select) => {
                 let selected = select.selected_options();
@@ -98,7 +104,11 @@ impl Popup {
                     match entry {
                         SelectElementOptionOrOptgroup::Option(o) => push_option(o, &mut items),
                         SelectElementOptionOrOptgroup::Optgroup { label, options } => {
-                            items.push(PopupItem { label: label.clone(), group: true, ..Default::default() });
+                            items.push(PopupItem {
+                                label: label.clone(),
+                                group: true,
+                                ..Default::default()
+                            });
                             for o in options {
                                 push_option(o, &mut items);
                             }
@@ -107,15 +117,30 @@ impl Popup {
                 }
                 let anchor = to_css(select.position(), vp);
                 let rect = place_list(anchor, anchor.w.max(160.0), list_height(&items), vp);
-                let payload = PopupPayload { kind: "select", items, message: String::new(), value: None, origin: String::new() };
-                Ok(Popup { source: PopupSource::Engine(control), rect, payload, actions: Vec::new() })
+                let payload = PopupPayload {
+                    kind: "select",
+                    items,
+                    message: String::new(),
+                    value: None,
+                    origin: String::new(),
+                };
+                Ok(Popup {
+                    source: PopupSource::Engine(control),
+                    rect,
+                    payload,
+                    actions: Vec::new(),
+                })
             },
             EmbedderControl::ContextMenu(menu) => {
                 let mut items = Vec::new();
                 let mut actions = Vec::new();
                 for item in menu.items() {
                     match item {
-                        ContextMenuItem::Item { label, action, enabled } => {
+                        ContextMenuItem::Item {
+                            label,
+                            action,
+                            enabled,
+                        } => {
                             items.push(PopupItem {
                                 label: translate_menu_label(*action, label),
                                 enabled: *enabled,
@@ -124,16 +149,33 @@ impl Popup {
                             });
                             actions.push(*action);
                         },
-                        ContextMenuItem::Separator => {
-                            items.push(PopupItem { separator: true, ..Default::default() })
-                        },
+                        ContextMenuItem::Separator => items.push(PopupItem {
+                            separator: true,
+                            ..Default::default()
+                        }),
                     }
                 }
                 let click = to_css(menu.position(), vp);
-                let at = CssRect { x: click.x, y: click.y, w: 0.0, h: 0.0 };
+                let at = CssRect {
+                    x: click.x,
+                    y: click.y,
+                    w: 0.0,
+                    h: 0.0,
+                };
                 let rect = place_menu(at, MENU_W, list_height(&items), vp);
-                let payload = PopupPayload { kind: "menu", items, message: String::new(), value: None, origin: String::new() };
-                Ok(Popup { source: PopupSource::Engine(control), rect, payload, actions })
+                let payload = PopupPayload {
+                    kind: "menu",
+                    items,
+                    message: String::new(),
+                    value: None,
+                    origin: String::new(),
+                };
+                Ok(Popup {
+                    source: PopupSource::Engine(control),
+                    rect,
+                    payload,
+                    actions,
+                })
             },
             EmbedderControl::SimpleDialog(dialog) => {
                 let (kind, value) = match dialog {
@@ -143,7 +185,12 @@ impl Popup {
                 };
                 let h = DIALOG_H + if kind == "prompt" { PROMPT_EXTRA_H } else { 0.0 };
                 let w = DIALOG_W.min(vp.width - 16.0);
-                let rect = CssRect { x: ((vp.width - w) / 2.0).max(0.0), y: vp.content_top + 8.0, w, h };
+                let rect = CssRect {
+                    x: ((vp.width - w) / 2.0).max(0.0),
+                    y: vp.content_top + 8.0,
+                    w,
+                    h,
+                };
                 let payload = PopupPayload {
                     kind,
                     items: Vec::new(),
@@ -151,14 +198,23 @@ impl Popup {
                     value,
                     origin,
                 };
-                Ok(Popup { source: PopupSource::Engine(control), rect, payload, actions: Vec::new() })
+                Ok(Popup {
+                    source: PopupSource::Engine(control),
+                    rect,
+                    payload,
+                    actions: Vec::new(),
+                })
             },
             _ => Err(control),
         }
     }
 
     /// Menu principal do navegador (botão ☰), ancorado no canto direito da barra.
-    pub fn app_menu(entries: &[(&str, Option<arara_core::Command>)], anchor_right: f32, vp: Viewport) -> Self {
+    pub fn app_menu(
+        entries: &[(&str, Option<arara_core::Command>)],
+        anchor_right: f32,
+        vp: Viewport,
+    ) -> Self {
         let mut items = Vec::new();
         let mut commands = Vec::new();
         for (label, command) in entries {
@@ -172,14 +228,38 @@ impl Popup {
                     });
                     commands.push(cmd.clone());
                 },
-                None => items.push(PopupItem { separator: true, ..Default::default() }),
+                None => items.push(PopupItem {
+                    separator: true,
+                    ..Default::default()
+                }),
             }
         }
         let h = list_height(&items);
         let x = (anchor_right - MENU_W).max(0.0);
-        let rect = place_menu(CssRect { x, y: vp.content_top - 4.0, w: 0.0, h: 0.0 }, MENU_W, h, vp);
-        let payload = PopupPayload { kind: "menu", items, message: String::new(), value: None, origin: String::new() };
-        Popup { source: PopupSource::AppMenu(commands), rect, payload, actions: Vec::new() }
+        let rect = place_menu(
+            CssRect {
+                x,
+                y: vp.content_top - 4.0,
+                w: 0.0,
+                h: 0.0,
+            },
+            MENU_W,
+            h,
+            vp,
+        );
+        let payload = PopupPayload {
+            kind: "menu",
+            items,
+            message: String::new(),
+            value: None,
+            origin: String::new(),
+        };
+        Popup {
+            source: PopupSource::AppMenu(commands),
+            rect,
+            payload,
+            actions: Vec::new(),
+        }
     }
 
     pub fn id(&self) -> Option<servo::EmbedderControlId> {
@@ -205,7 +285,12 @@ impl Popup {
 
     /// Aplica a resposta do usuário e consome o pop-up. Para o menu do
     /// navegador, devolve o comando escolhido.
-    pub fn respond(self, ok: bool, choice: Option<usize>, value: Option<String>) -> Option<arara_core::Command> {
+    pub fn respond(
+        self,
+        ok: bool,
+        choice: Option<usize>,
+        value: Option<String>,
+    ) -> Option<arara_core::Command> {
         let control = match self.source {
             PopupSource::AppMenu(commands) => {
                 return choice.filter(|_| ok).and_then(|c| commands.get(c).cloned());
@@ -265,7 +350,10 @@ fn to_css(rect: servo::DeviceIntRect, vp: Viewport) -> CssRect {
 }
 
 fn list_height(items: &[PopupItem]) -> f32 {
-    let h: f32 = items.iter().map(|i| if i.separator { SEP_H } else { ROW_H }).sum();
+    let h: f32 = items
+        .iter()
+        .map(|i| if i.separator { SEP_H } else { ROW_H })
+        .sum();
     (h + LIST_PAD).min(MAX_LIST_H)
 }
 
@@ -279,15 +367,33 @@ fn place_list(anchor: CssRect, w: f32, h: f32, vp: Viewport) -> CssRect {
     } else {
         anchor.y - h
     };
-    CssRect { x, y, w, h: h.min(vp.height - vp.content_top) }
+    CssRect {
+        x,
+        y,
+        w,
+        h: h.min(vp.height - vp.content_top),
+    }
 }
 
 /// Menu no ponto do clique, deslocado para dentro da janela se necessário.
 fn place_menu(at: CssRect, w: f32, h: f32, vp: Viewport) -> CssRect {
     let w = w.min(vp.width - 8.0);
-    let x = if at.x + w > vp.width { (at.x - w).max(0.0) } else { at.x };
-    let y = if at.y + h > vp.height { (at.y - h).max(vp.content_top) } else { at.y };
-    CssRect { x, y, w, h: h.min(vp.height - vp.content_top) }
+    let x = if at.x + w > vp.width {
+        (at.x - w).max(0.0)
+    } else {
+        at.x
+    };
+    let y = if at.y + h > vp.height {
+        (at.y - h).max(vp.content_top)
+    } else {
+        at.y
+    };
+    CssRect {
+        x,
+        y,
+        w,
+        h: h.min(vp.height - vp.content_top),
+    }
 }
 
 fn translate_menu_label(action: ContextMenuAction, original: &str) -> String {
@@ -315,12 +421,22 @@ mod tests {
     use super::*;
 
     fn vp() -> Viewport {
-        Viewport { width: 1000.0, height: 700.0, content_top: 84.0, hidpi: 2.0 }
+        Viewport {
+            width: 1000.0,
+            height: 700.0,
+            content_top: 84.0,
+            hidpi: 2.0,
+        }
     }
 
     #[test]
     fn list_opens_below_or_flips_above() {
-        let anchor = CssRect { x: 100.0, y: 200.0, w: 180.0, h: 24.0 };
+        let anchor = CssRect {
+            x: 100.0,
+            y: 200.0,
+            w: 180.0,
+            h: 24.0,
+        };
         let r = place_list(anchor, 180.0, 150.0, vp());
         assert_eq!((r.x, r.y), (100.0, 224.0));
         let low = CssRect { y: 650.0, ..anchor };
@@ -330,14 +446,29 @@ mod tests {
 
     #[test]
     fn list_stays_inside_window_horizontally() {
-        let anchor = CssRect { x: 950.0, y: 200.0, w: 180.0, h: 24.0 };
+        let anchor = CssRect {
+            x: 950.0,
+            y: 200.0,
+            w: 180.0,
+            h: 24.0,
+        };
         let r = place_list(anchor, 180.0, 100.0, vp());
         assert!(r.x + r.w <= 1000.0);
     }
 
     #[test]
     fn menu_flips_at_edges() {
-        let r = place_menu(CssRect { x: 900.0, y: 650.0, w: 0.0, h: 0.0 }, 240.0, 200.0, vp());
+        let r = place_menu(
+            CssRect {
+                x: 900.0,
+                y: 650.0,
+                w: 0.0,
+                h: 0.0,
+            },
+            240.0,
+            200.0,
+            vp(),
+        );
         assert_eq!((r.x, r.y), (660.0, 450.0));
     }
 
@@ -349,8 +480,19 @@ mod tests {
 
     #[test]
     fn device_to_css() {
-        let rect = servo::DeviceIntRect::new(servo::DeviceIntPoint::new(200, 100), servo::DeviceIntPoint::new(400, 140));
+        let rect = servo::DeviceIntRect::new(
+            servo::DeviceIntPoint::new(200, 100),
+            servo::DeviceIntPoint::new(400, 140),
+        );
         let css = to_css(rect, vp());
-        assert_eq!(css, CssRect { x: 100.0, y: 134.0, w: 100.0, h: 20.0 });
+        assert_eq!(
+            css,
+            CssRect {
+                x: 100.0,
+                y: 134.0,
+                w: 100.0,
+                h: 20.0
+            }
+        );
     }
 }

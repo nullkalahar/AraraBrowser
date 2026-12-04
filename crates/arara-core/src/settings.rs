@@ -24,6 +24,15 @@ pub struct Settings {
     pub restore_session: bool,
     /// Remover parâmetros de rastreamento (utm_*, fbclid…) das URLs.
     pub strip_tracking_params: bool,
+    /// AraraShield: categorias bloqueadas por domínio.
+    pub shield_ads: bool,
+    pub shield_tracking: bool,
+    pub shield_gambling: bool,
+    /// Proteção familiar: conteúdo adulto e SafeSearch.
+    pub shield_family: bool,
+    /// AraraShield: domínios sempre permitidos / sempre bloqueados.
+    pub shield_allow: Vec<String>,
+    pub shield_deny: Vec<String>,
 }
 
 impl Default for Settings {
@@ -35,6 +44,12 @@ impl Default for Settings {
             https_only: false,
             restore_session: true,
             strip_tracking_params: true,
+            shield_ads: true,
+            shield_tracking: true,
+            shield_gambling: true,
+            shield_family: false,
+            shield_allow: Vec::new(),
+            shield_deny: Vec::new(),
         }
     }
 }
@@ -45,7 +60,10 @@ impl Settings {
     pub fn load(path: &Path) -> Settings {
         match fs::read(path) {
             Ok(data) => serde_json::from_slice(&data).unwrap_or_else(|e| {
-                eprintln!("configurações inválidas em {}: {e}; usando padrão", path.display());
+                eprintln!(
+                    "configurações inválidas em {}: {e}; usando padrão",
+                    path.display()
+                );
                 Settings::default()
             }),
             Err(_) => Settings::default(),
@@ -75,7 +93,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         assert_eq!(Settings::load(&path), Settings::default());
-        let s = Settings { search_engine: "g".into(), https_only: true, ..Default::default() };
+        let s = Settings {
+            search_engine: "g".into(),
+            https_only: true,
+            ..Default::default()
+        };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);
     }

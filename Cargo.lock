@@ -372,6 +372,7 @@ version = "0.1.0"
 dependencies = [
  "adblock",
  "arara-net",
+ "arara-shield",
  "tempfile",
  "tracing",
  "ureq",
@@ -381,6 +382,15 @@ dependencies = [
 [[package]]
 name = "arara-sandbox"
 version = "0.1.0"
+
+[[package]]
+name = "arara-shield"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tempfile",
+ "url",
+]
 
 [[package]]
 name = "arara-storage"

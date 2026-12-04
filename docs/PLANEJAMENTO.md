@@ -298,6 +298,7 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 | Pop-ups: `<select>`, menu de contexto, diálogos | ✅ |
 | Configurações persistentes, limpeza de dados | ✅ |
 | Bloqueador + listas EasyList/EasyPrivacy atualizadas | ✅ |
+| AraraShield: anúncios, rastreadores, apostas, adulto, listas do usuário, SafeSearch | ✅ (ADR 0008; E2E `tests/e2e/ararashield.arara`) |
 | Multiprocesso com isolamento por site (eTLD+1, iframes fora do processo) | ✅ verificado no E2E (`tests/e2e/run.sh`) |
 | Sandbox por SO | 🟡 macOS estágio 1 (Seatbelt: sem rede, escrita, exec, fork; ADR 0007); Linux/Windows a fazer |
 | Atualizador assinado | ⬜ |
