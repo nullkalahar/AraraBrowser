@@ -1,0 +1,22 @@
+[package]
+name = "arara-update"
+description = "Atualizador assinado: manifesto Ed25519, verificação de versão, prazo e SHA-256"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
+sha2 = "0.10"
+hex = "0.4"
+getrandom = "0.3"
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

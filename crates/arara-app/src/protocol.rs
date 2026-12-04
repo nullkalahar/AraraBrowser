@@ -47,6 +47,7 @@ pub struct AraraProtocol {
     settings: Arc<Mutex<Settings>>,
     settings_path: Option<std::path::PathBuf>,
     crashes: Option<arara_core::CrashStore>,
+    updates: crate::updates::SharedStatus,
 }
 
 impl AraraProtocol {
@@ -59,6 +60,7 @@ impl AraraProtocol {
         settings: Arc<Mutex<Settings>>,
         settings_path: Option<std::path::PathBuf>,
         crashes: Option<arara_core::CrashStore>,
+        updates: crate::updates::SharedStatus,
     ) -> Self {
         AraraProtocol {
             token,
@@ -69,6 +71,7 @@ impl AraraProtocol {
             settings,
             settings_path,
             crashes,
+            updates,
         }
     }
 
@@ -130,7 +133,19 @@ impl AraraProtocol {
                 let q = query(url, "q");
                 Reply::html(self.history_page(q.as_deref()))
             },
-            ("about", _) => Reply::html(about_page()),
+            ("about", "/install") => {
+                if !self.authorized(url) {
+                    return Reply::forbidden();
+                }
+                let status = self.updates.lock().map(|s| s.clone()).unwrap_or_default();
+                if let crate::updates::UpdateStatus::Ready(update) = status {
+                    if let Err(e) = crate::updates::open_installer(&update) {
+                        tracing::error!("não foi possível abrir o instalador: {e}");
+                    }
+                }
+                Reply::redirect_page("arara://about/")
+            },
+            ("about", _) => Reply::html(self.about_page()),
             ("crashes", "" | "/") if is_document => Reply::html(self.crashes_page()),
             ("crashes", "/clear") => {
                 if !self.authorized(url) {
@@ -324,7 +339,11 @@ impl AraraProtocol {
                 escape(&r.version),
                 escape(&r.os),
                 escape(&r.arch),
-                escape(&format!("{}\n\n{}", r.reason, r.backtrace.as_deref().unwrap_or(""))),
+                escape(&format!(
+                    "{}\n\n{}",
+                    r.reason,
+                    r.backtrace.as_deref().unwrap_or("")
+                )),
             ));
         }
         let content = if reports.is_empty() {
@@ -673,13 +692,36 @@ fn page(title: &str, body: &str) -> String {
     )
 }
 
-fn about_page() -> String {
+impl AraraProtocol {
+    fn about_page(&self) -> String {
+        use crate::updates::UpdateStatus;
+        let status = self.updates.lock().map(|s| s.clone()).unwrap_or_default();
+        let update = match status {
+            UpdateStatus::Disabled => {
+                "Verificação desligada (sem servidor de lançamentos configurado)".to_owned()
+            },
+            UpdateStatus::Checking => "Verificando…".to_owned(),
+            UpdateStatus::UpToDate => "O Arara está atualizado".to_owned(),
+            UpdateStatus::Failed(e) => format!("Falha na verificação: {}", escape(&e)),
+            UpdateStatus::Ready(u) => format!(
+                r#"Versão {} pronta (assinatura e SHA-256 verificados). <form action="arara://about/install">
+<input type="hidden" name="t" value="{}"><button type="submit">Instalar</button></form>"#,
+                escape(&u.version),
+                escape(&self.token)
+            ),
+        };
+        about_page(&update)
+    }
+}
+
+fn about_page(update: &str) -> String {
     let body = format!(
         r#"<main><h1>Sobre o Arara</h1><dl>
 <dt>Versão</dt><dd>{}</dd>
 <dt>Motor</dt><dd>Servo 0.8 (Stylo, WebRender, SpiderMonkey)</dd>
 <dt>Plataforma</dt><dd>{} / {}</dd>
 <dt>Licença</dt><dd>MPL-2.0</dd>
+<dt>Atualizações</dt><dd>{update}</dd>
 <dt>Diagnóstico</dt><dd><a href="arara://crashes/">Relatórios de travamento</a></dd>
 </dl></main>"#,
         env!("CARGO_PKG_VERSION"),

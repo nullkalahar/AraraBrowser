@@ -44,9 +44,16 @@ pub struct CrashReport {
 }
 
 impl CrashReport {
-    pub fn new(kind: CrashKind, reason: impl Into<String>, backtrace: Option<String>, page: Option<&Url>) -> Self {
+    pub fn new(
+        kind: CrashKind,
+        reason: impl Into<String>,
+        backtrace: Option<String>,
+        page: Option<&Url>,
+    ) -> Self {
         CrashReport {
-            time: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64),
+            time: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64),
             kind,
             reason: reason.into(),
             backtrace,
@@ -182,7 +189,11 @@ mod tests {
         }
         let list = store.list();
         assert_eq!(list.len(), MAX_REPORTS);
-        assert_eq!(list[0].reason, format!("falha {}", MAX_REPORTS + 4), "mais recente primeiro");
+        assert_eq!(
+            list[0].reason,
+            format!("falha {}", MAX_REPORTS + 4),
+            "mais recente primeiro"
+        );
         assert_eq!(list[0].page.as_deref(), Some("https://a.test/p"));
         store.clear();
         assert!(store.list().is_empty());

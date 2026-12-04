@@ -18,6 +18,10 @@ fn panic_writes_browser_report() {
     assert_eq!(reports.len(), 1);
     let r = &reports[0];
     assert_eq!(r.kind, CrashKind::Browser);
-    assert!(r.reason.contains("thread 'teste'") && r.reason.contains("falha proposital"), "{}", r.reason);
+    assert!(
+        r.reason.contains("thread 'teste'") && r.reason.contains("falha proposital"),
+        "{}",
+        r.reason
+    );
     assert!(r.backtrace.as_deref().is_some_and(|b| !b.is_empty()));
 }

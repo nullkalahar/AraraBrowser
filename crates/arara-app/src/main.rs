@@ -9,6 +9,7 @@ mod keys;
 mod popup;
 mod protocol;
 mod ui;
+mod updates;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -139,6 +140,12 @@ impl App {
             let db = profile.history_db();
             (profile, Some(db))
         };
+        // Atualizações: verificadas em segundo plano (não na janela privativa).
+        let update_status = updates::SharedStatus::default();
+        if !args.private {
+            updates::spawn_check(profile.dir.join("updates"), update_status.clone());
+        }
+
         // Relatórios de travamento (não na janela privativa).
         let crashes = (!args.private).then(|| arara_core::CrashStore::new(profile.crashes_dir()));
         if let Some(store) = &crashes {
@@ -230,6 +237,7 @@ impl App {
                     settings.clone(),
                     settings_path.clone(),
                     crashes.clone(),
+                    update_status.clone(),
                 ),
             )
             .map_err(|e| format!("{e:?}"))?;

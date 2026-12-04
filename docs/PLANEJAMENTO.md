@@ -301,7 +301,7 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 | AraraShield: anúncios, rastreadores, apostas, adulto, listas do usuário, SafeSearch | ✅ (ADR 0008; E2E `tests/e2e/ararashield.arara`) |
 | Multiprocesso com isolamento por site (eTLD+1, iframes fora do processo) | ✅ verificado no E2E (`tests/e2e/run.sh`) |
 | Sandbox por SO | 🟡 macOS estágio 1 (Seatbelt: sem rede, escrita, exec, fork; ADR 0007); Linux/Windows a fazer |
-| Atualizador assinado | ⬜ |
+| Atualizador assinado | 🟡 manifesto Ed25519 + SHA-256 + anti-downgrade/expiração, ferramenta de lançamento (ADR 0009); falta servidor e instalação silenciosa |
 | Crash reporting | 🟡 relatórios locais (navegador e páginas) em `<perfil>/crashes`, página `arara://crashes`; falta envio com consentimento e minidumps nativos |
 | Empacotamento macOS (.app/.dmg, ícone, assinatura ad-hoc) | ✅ script; notarização exige conta Apple Developer |
 | Empacotamento Windows/Linux | ⬜ |
@@ -329,7 +329,7 @@ contribuir upstream ou manter patches via `[patch.crates-io]` (ADR 0001).
 1. Sandbox estágio 2 no macOS (`deny default`), seccomp no Linux, AppContainer no Windows.
 2. Downloads e "localizar na página" (exigem trabalho no Servo).
 3. Painel de compatibilidade: top-1.000 com capturas diárias via `--screenshot`.
-4. Atualizador assinado; envio de relatórios de travamento com consentimento.
+4. Servidor de lançamentos, chave de produção offline e instalação silenciosa; envio de relatórios de travamento com consentimento.
 5. Empacotamento Windows (MSIX) e Linux (Flatpak).
 6. **Disco:** o projeto está num SSD externo USB (`/Volumes/S_NAS`, APFS).
    Compilar ali funciona bem; `env.sh` mantém toolchain e builds nesse volume.

@@ -323,6 +323,7 @@ dependencies = [
  "arara-privacy",
  "arara-sandbox",
  "arara-storage",
+ "arara-update",
  "euclid",
  "getrandom 0.3.4",
  "http",
@@ -400,6 +401,21 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "url",
+]
+
+[[package]]
+name = "arara-update"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "getrandom 0.3.4",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tracing",
+ "ureq",
 ]
 
 [[package]]

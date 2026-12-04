@@ -26,6 +26,7 @@ arara-storage = { path = "crates/arara-storage" }
 arara-privacy = { path = "crates/arara-privacy" }
 arara-net = { path = "crates/arara-net" }
 arara-shield = { path = "crates/arara-shield" }
+arara-update = { path = "crates/arara-update" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
