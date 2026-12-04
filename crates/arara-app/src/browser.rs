@@ -1,0 +1,970 @@
+//! Uma janela do navegador: compõe a interface (webview `arara://ui`) e a
+//! aba ativa na mesma superfície OpenGL, encaminha entrada e mantém o modelo
+//! de abas (`arara-core`) sincronizado com as webviews do Servo.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+use std::sync::mpsc::Receiver;
+
+use arara_core::{Command, Profile, Session, Shortcut, Tab, TabId, TabStrip, WindowSnapshot};
+use arara_net::{OmniboxInput, SearchEngine};
+use arara_privacy::Shield;
+use arara_storage::Store;
+use euclid::{Point2D, Rect, Scale, Size2D};
+use servo::{
+    Cursor, InputEvent, LoadStatus, MouseButton, MouseButtonAction, MouseButtonEvent,
+    MouseLeftViewportEvent, MouseMoveEvent, OffscreenRenderingContext, RenderingContext, Servo,
+    WebView, WebViewBuilder, WebViewId, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
+};
+use servo::{DevicePoint};
+use url::Url;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, KeyEvent, MouseScrollDelta};
+use winit::keyboard::ModifiersState;
+use winit::window::{CursorIcon, Window};
+
+use crate::delegate::{ContentDelegate, EngineEvent, EventQueue, UiDelegate};
+use crate::keys;
+use crate::ui::{UiAction, UiMessage, UiState, UiTab};
+
+/// Altura base da interface (abas + barra), em pixels CSS.
+pub const TOOLBAR_CSS_HEIGHT: f32 = 84.0;
+const NEW_TAB_URL: &str = "arara://newtab/";
+const ZOOM_STEP: f32 = 1.1;
+
+pub struct BrowserConfig {
+    pub profile: Profile,
+    pub private: bool,
+    pub initial_urls: Vec<Url>,
+    pub restore_session: bool,
+    /// Captura de tela agendada: caminho e instante.
+    pub screenshot: Option<(std::path::PathBuf, std::time::Instant)>,
+}
+
+pub struct Browser {
+    window: Rc<Window>,
+    servo: Servo,
+    window_ctx: Rc<WindowRenderingContext>,
+    ui_ctx: Rc<OffscreenRenderingContext>,
+    content_ctx: Rc<OffscreenRenderingContext>,
+    ui_webview: WebView,
+    ui_ready: bool,
+    /// Altura atual da interface em pixels CSS (cresce com a lista de sugestões).
+    ui_css_height: f32,
+
+    tabs: TabStrip,
+    webviews: HashMap<TabId, WebView>,
+    by_webview: HashMap<WebViewId, TabId>,
+    /// Abas restauradas que ainda não têm webview (carregadas ao ativar).
+    pending_load: HashSet<TabId>,
+    /// Navegações iniciadas pela omnibox (contam como "digitadas" no histórico).
+    typed: HashSet<TabId>,
+
+    content_delegate: Rc<ContentDelegate>,
+    events: EventQueue,
+    ui_messages: Receiver<UiMessage>,
+
+    profile: Profile,
+    store: Store,
+    shield: Rc<RefCell<Shield>>,
+    engines: Vec<SearchEngine>,
+    private: bool,
+
+    modifiers: ModifiersState,
+    cursor: PhysicalPosition<f64>,
+    pointer_in_ui: bool,
+    ui_focused: bool,
+    ui_dirty: bool,
+    session_dirty: bool,
+    quit_requested: bool,
+    screenshot: Option<(std::path::PathBuf, std::time::Instant)>,
+}
+
+impl Browser {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        window: Rc<Window>,
+        servo: Servo,
+        window_ctx: Rc<WindowRenderingContext>,
+        config: BrowserConfig,
+        store: Store,
+        shield: Rc<RefCell<Shield>>,
+        engines: Vec<SearchEngine>,
+        ui_messages: Receiver<UiMessage>,
+        blocked_total: Arc<AtomicU64>,
+    ) -> Self {
+        let size = window.inner_size();
+        let hidpi = window.scale_factor() as f32;
+        let ui_h = (TOOLBAR_CSS_HEIGHT * hidpi).round() as u32;
+        let ui_ctx = Rc::new(window_ctx.offscreen_context(PhysicalSize::new(size.width.max(1), ui_h.max(1))));
+        let content_ctx = Rc::new(window_ctx.offscreen_context(PhysicalSize::new(
+            size.width.max(1),
+            size.height.saturating_sub(ui_h).max(1),
+        )));
+
+        let events: EventQueue = Rc::new(RefCell::new(VecDeque::new()));
+
+        let ui_delegate = Rc::new(UiDelegate { window: window.clone(), events: events.clone() });
+        let ui_webview = WebViewBuilder::new(&servo, ui_ctx.clone())
+            .url(Url::parse("arara://ui/toolbar.html").expect("URL fixa"))
+            .hidpi_scale_factor(Scale::new(hidpi))
+            .delegate(ui_delegate)
+            .build();
+        ui_webview.show();
+
+        let content_delegate = Rc::new(ContentDelegate {
+            window: window.clone(),
+            events: events.clone(),
+            shield: shield.clone(),
+            content_ctx: content_ctx.clone(),
+            hidpi,
+            blocked_total,
+            me: RefCell::new(Weak::new()),
+        });
+        *content_delegate.me.borrow_mut() = Rc::downgrade(&content_delegate);
+
+        let mut browser = Browser {
+            window,
+            servo,
+            window_ctx,
+            ui_ctx,
+            content_ctx,
+            ui_webview,
+            ui_ready: false,
+            ui_css_height: TOOLBAR_CSS_HEIGHT,
+            tabs: TabStrip::new(),
+            webviews: HashMap::new(),
+            by_webview: HashMap::new(),
+            pending_load: HashSet::new(),
+            typed: HashSet::new(),
+            content_delegate,
+            events,
+            ui_messages,
+            profile: config.profile,
+            store,
+            shield,
+            engines,
+            private: config.private,
+            modifiers: ModifiersState::empty(),
+            cursor: PhysicalPosition::new(0.0, 0.0),
+            pointer_in_ui: false,
+            ui_focused: false,
+            ui_dirty: true,
+            session_dirty: false,
+            quit_requested: false,
+            screenshot: config.screenshot,
+        };
+        browser.open_initial_tabs(config.initial_urls, config.restore_session);
+        browser
+    }
+
+    pub fn servo(&self) -> &Servo {
+        &self.servo
+    }
+
+    pub fn quit_requested(&self) -> bool {
+        self.quit_requested
+    }
+
+    fn hidpi(&self) -> f32 {
+        self.window.scale_factor() as f32
+    }
+
+    /// Altura da barra fixa (sem a lista de sugestões), em pixels físicos.
+    fn toolbar_px(&self) -> u32 {
+        (TOOLBAR_CSS_HEIGHT * self.hidpi()).round() as u32
+    }
+
+    fn ui_px(&self) -> u32 {
+        (self.ui_css_height * self.hidpi()).round() as u32
+    }
+
+    // ------------------------------------------------------------------
+    // Abas
+    // ------------------------------------------------------------------
+
+    fn open_initial_tabs(&mut self, urls: Vec<Url>, restore: bool) {
+        if restore && !self.private {
+            match Session::load(&self.profile.session_file()) {
+                Ok(Some(session)) => {
+                    if session.crashed() {
+                        tracing::warn!("a sessão anterior terminou de forma inesperada; restaurando abas");
+                    }
+                    if let Some(window) = session.windows.first() {
+                        if !window.tabs.is_empty() {
+                            self.tabs = window.restore();
+                            self.pending_load = self.tabs.tabs().iter().map(|t| t.id).collect();
+                        }
+                    }
+                },
+                Ok(None) => {},
+                Err(e) => tracing::error!("não foi possível ler a sessão: {e}"),
+            }
+        }
+        for url in urls {
+            self.open_tab(Some(url), true);
+        }
+        if self.tabs.is_empty() {
+            self.open_tab(None, true);
+        }
+        if let Some(id) = self.tabs.active_id() {
+            self.activate(id);
+        }
+        // Marca a sessão como "em uso" para detectar crash no próximo início.
+        self.save_session(false);
+    }
+
+    fn new_webview(&mut self, tab: TabId, url: Url) -> WebView {
+        let webview = WebViewBuilder::new(&self.servo, self.content_ctx.clone())
+            .url(url)
+            .hidpi_scale_factor(Scale::new(self.hidpi()))
+            .delegate(self.content_delegate.clone())
+            .build();
+        self.register_webview(tab, webview.clone());
+        webview
+    }
+
+    fn register_webview(&mut self, tab: TabId, webview: WebView) {
+        self.by_webview.insert(webview.id(), tab);
+        self.webviews.insert(tab, webview);
+        self.pending_load.remove(&tab);
+    }
+
+    fn open_tab(&mut self, url: Option<Url>, activate: bool) -> TabId {
+        let tab = Tab::new(url.clone());
+        let id = match self.tabs.active_id() {
+            Some(current) => self.tabs.open_after(tab, current, activate),
+            None => self.tabs.open(tab, activate),
+        };
+        let target = url.unwrap_or_else(|| Url::parse(NEW_TAB_URL).expect("URL fixa"));
+        self.new_webview(id, target);
+        if activate {
+            self.activate(id);
+        }
+        self.mark_changed();
+        id
+    }
+
+    fn activate(&mut self, id: TabId) {
+        if !self.tabs.activate(id) {
+            return;
+        }
+        // Abas restauradas só criam a webview quando ativadas.
+        if self.pending_load.contains(&id) {
+            let url = self
+                .tabs
+                .get(id)
+                .and_then(|t| t.url.clone())
+                .unwrap_or_else(|| Url::parse(NEW_TAB_URL).expect("URL fixa"));
+            self.new_webview(id, url);
+        }
+        for (tab, webview) in &self.webviews {
+            if *tab == id {
+                webview.show();
+                webview.set_focused(!self.ui_focused);
+            } else {
+                webview.hide();
+                webview.set_focused(false);
+            }
+        }
+        let is_new_tab = self.tabs.get(id).and_then(|t| t.url.as_ref()).is_none_or(is_new_tab_url);
+        if is_new_tab {
+            self.focus_location();
+        }
+        self.update_window_title();
+        self.mark_changed();
+        self.window.request_redraw();
+    }
+
+    fn close_tab(&mut self, id: TabId) {
+        if let Some(webview) = self.webviews.remove(&id) {
+            self.by_webview.remove(&webview.id());
+        }
+        self.pending_load.remove(&id);
+        self.typed.remove(&id);
+        let next = self.tabs.close(id);
+        match next {
+            Some(next) => self.activate(next),
+            None => {
+                if self.tabs.is_empty() {
+                    // Fechar a última aba encerra a janela, como no Chrome.
+                    self.quit_requested = true;
+                }
+            },
+        }
+        self.mark_changed();
+    }
+
+    fn active_webview(&self) -> Option<&WebView> {
+        self.tabs.active_id().and_then(|id| self.webviews.get(&id))
+    }
+
+    fn mark_changed(&mut self) {
+        self.ui_dirty = true;
+        self.session_dirty = true;
+    }
+
+    // ------------------------------------------------------------------
+    // Navegação
+    // ------------------------------------------------------------------
+
+    fn navigate_input(&mut self, input: &str) {
+        let Some(result) = arara_net::classify(input, &self.engines) else { return };
+        let url = result.url().clone();
+        let id = match self.tabs.active_id() {
+            Some(id) => id,
+            None => self.open_tab(None, true),
+        };
+        if matches!(result, OmniboxInput::Url(_)) {
+            self.typed.insert(id);
+        }
+        self.load_in_tab(id, url);
+        self.focus_content();
+    }
+
+    fn load_in_tab(&mut self, id: TabId, url: Url) {
+        self.tabs.update(id, |t| {
+            t.url = Some(url.clone());
+            t.blocked_requests = 0;
+        });
+        match self.webviews.get(&id) {
+            Some(webview) => webview.load(url),
+            None => {
+                self.new_webview(id, url);
+            },
+        }
+        self.mark_changed();
+    }
+
+    fn focus_location(&mut self) {
+        self.ui_focused = true;
+        if let Some(webview) = self.active_webview() {
+            webview.set_focused(false);
+        }
+        self.ui_webview.set_focused(true);
+        if self.ui_ready {
+            self.ui_webview.evaluate_javascript("window.arara && arara.focusLocation()", |_| {});
+        }
+    }
+
+    fn focus_content(&mut self) {
+        self.ui_focused = false;
+        self.ui_webview.set_focused(false);
+        if let Some(webview) = self.active_webview() {
+            webview.set_focused(true);
+        }
+    }
+
+    pub fn execute(&mut self, command: Command) {
+        let active = self.tabs.active_id();
+        match command {
+            Command::NewTab => {
+                self.open_tab(None, true);
+            },
+            Command::NewWindow | Command::NewPrivateWindow => {
+                let mut cmd = std::process::Command::new(std::env::current_exe().unwrap_or_default());
+                if command == Command::NewPrivateWindow {
+                    cmd.arg("--private");
+                } else {
+                    cmd.arg("--no-restore");
+                }
+                if let Err(e) = cmd.spawn() {
+                    tracing::error!("não foi possível abrir nova janela: {e}");
+                }
+            },
+            Command::CloseTab => {
+                if let Some(id) = active {
+                    self.close_tab(id);
+                }
+            },
+            Command::ReopenClosedTab => {
+                if let Some(id) = self.tabs.reopen_closed() {
+                    let url = self
+                        .tabs
+                        .get(id)
+                        .and_then(|t| t.url.clone())
+                        .unwrap_or_else(|| Url::parse(NEW_TAB_URL).expect("URL fixa"));
+                    self.new_webview(id, url);
+                    self.activate(id);
+                }
+            },
+            Command::NextTab => {
+                if let Some(id) = self.tabs.cycle(1) {
+                    self.activate(id);
+                }
+            },
+            Command::PreviousTab => {
+                if let Some(id) = self.tabs.cycle(-1) {
+                    self.activate(id);
+                }
+            },
+            Command::SelectTab { index } => {
+                if let Some(id) = self.tabs.tabs().get(index).map(|t| t.id) {
+                    self.activate(id);
+                }
+            },
+            Command::SelectLastTab => {
+                if let Some(id) = self.tabs.tabs().last().map(|t| t.id) {
+                    self.activate(id);
+                }
+            },
+            Command::FocusLocation => self.focus_location(),
+            Command::Back => {
+                if let Some(w) = self.active_webview() {
+                    w.go_back(1);
+                }
+            },
+            Command::Forward => {
+                if let Some(w) = self.active_webview() {
+                    w.go_forward(1);
+                }
+            },
+            Command::Reload | Command::HardReload => {
+                if let Some(w) = self.active_webview() {
+                    w.reload();
+                }
+            },
+            Command::Stop => {
+                // O Servo 0.8 não expõe "parar carregamento"; voltar ao
+                // estado anterior seria pior. Apenas atualiza a UI.
+                self.ui_dirty = true;
+            },
+            Command::ZoomIn | Command::ZoomOut | Command::ZoomReset => {
+                if let Some(w) = self.active_webview() {
+                    let zoom = match command {
+                        Command::ZoomIn => w.page_zoom() * ZOOM_STEP,
+                        Command::ZoomOut => w.page_zoom() / ZOOM_STEP,
+                        _ => 1.0,
+                    };
+                    w.set_page_zoom(zoom.clamp(0.25, 5.0));
+                }
+            },
+            Command::Bookmark => self.toggle_bookmark(),
+            Command::ShowHistory => {
+                self.open_tab(Url::parse("arara://history/").ok(), true);
+            },
+            Command::ShowBookmarks | Command::ShowDownloads | Command::ShowSettings => {
+                self.open_tab(Url::parse("arara://about/").ok(), true);
+            },
+            Command::Find | Command::Print | Command::ToggleDevTools => {
+                tracing::info!("comando ainda não suportado pelo motor: {command:?}");
+            },
+            Command::Quit => self.quit_requested = true,
+        }
+        self.window.request_redraw();
+    }
+
+    fn toggle_bookmark(&mut self) {
+        let Some(tab) = self.tabs.active() else { return };
+        let Some(url) = tab.url.clone() else { return };
+        if !matches!(url.scheme(), "http" | "https" | "file") {
+            return;
+        }
+        let title = tab.display_title();
+        if let Err(e) = self.store.toggle_bookmark(&url, &title) {
+            tracing::error!("erro ao salvar favorito: {e}");
+        }
+        self.ui_dirty = true;
+    }
+
+    fn toggle_shield_for_active(&mut self) {
+        let Some(url) = self.tabs.active().and_then(|t| t.url.clone()) else { return };
+        {
+            let mut shield = self.shield.borrow_mut();
+            let on = shield.site_enabled(&url);
+            shield.set_site_enabled(&url, !on);
+        }
+        if let Some(w) = self.active_webview() {
+            w.reload();
+        }
+        self.ui_dirty = true;
+    }
+
+    // ------------------------------------------------------------------
+    // Eventos do motor e da UI
+    // ------------------------------------------------------------------
+
+    /// Processa tudo que os delegates e a UI enfileiraram.
+    pub fn process_pending(&mut self) {
+        loop {
+            let event = self.events.borrow_mut().pop_front();
+            match event {
+                Some(event) => self.handle_engine_event(event),
+                None => break,
+            }
+        }
+        while let Ok(msg) = self.ui_messages.try_recv() {
+            self.handle_ui_message(msg);
+        }
+        if self.ui_dirty && self.ui_ready {
+            self.push_ui_state();
+        }
+        if self.session_dirty {
+            self.save_session(false);
+        }
+    }
+
+    fn handle_engine_event(&mut self, event: EngineEvent) {
+        match event {
+            EngineEvent::UiLoaded => {
+                self.ui_ready = true;
+                self.ui_dirty = true;
+                if self.ui_focused {
+                    self.focus_location();
+                }
+            },
+            EngineEvent::CursorChanged(cursor) => self.window.set_cursor(to_cursor_icon(cursor)),
+            EngineEvent::NewWebView { opener, webview } => {
+                let opener_tab = self.by_webview.get(&opener).copied();
+                let tab = Tab::new(webview.url());
+                let id = match opener_tab {
+                    Some(o) => self.tabs.open_after(tab, o, true),
+                    None => self.tabs.open(tab, true),
+                };
+                self.register_webview(id, webview);
+                self.activate(id);
+            },
+            EngineEvent::UrlChanged(wv, url) => {
+                if let Some(id) = self.by_webview.get(&wv).copied() {
+                    self.tabs.update(id, |t| t.url = Some(url));
+                    self.mark_changed();
+                }
+            },
+            EngineEvent::TitleChanged(wv, title) => {
+                if let Some(id) = self.by_webview.get(&wv).copied() {
+                    let title = title.unwrap_or_default();
+                    self.tabs.update(id, |t| t.title = title.clone());
+                    if let Some(url) = self.tabs.get(id).and_then(|t| t.url.clone()) {
+                        if !self.private && !title.is_empty() {
+                            let _ = self.store.set_title(&url, &title);
+                        }
+                    }
+                    self.update_window_title();
+                    self.mark_changed();
+                }
+            },
+            EngineEvent::LoadStatus(wv, status) => {
+                let Some(id) = self.by_webview.get(&wv).copied() else { return };
+                let loading = status != LoadStatus::Complete;
+                if status == LoadStatus::Started {
+                    self.tabs.update(id, |t| t.blocked_requests = 0);
+                }
+                self.tabs.update(id, |t| t.loading = loading);
+                if status == LoadStatus::Complete {
+                    self.record_visit(id);
+                }
+                self.mark_changed();
+            },
+            EngineEvent::HistoryChanged(wv) => {
+                if let Some(id) = self.by_webview.get(&wv).copied() {
+                    if let Some(w) = self.webviews.get(&id) {
+                        let (back, fwd) = (w.can_go_back(), w.can_go_forward());
+                        self.tabs.update(id, |t| {
+                            t.can_go_back = back;
+                            t.can_go_forward = fwd;
+                        });
+                        self.mark_changed();
+                    }
+                }
+            },
+            EngineEvent::Blocked(wv) => {
+                if let Some(id) = self.by_webview.get(&wv).copied() {
+                    self.tabs.update(id, |t| t.blocked_requests += 1);
+                    self.ui_dirty = true;
+                }
+            },
+            EngineEvent::Redirect(wv, url) => {
+                if let Some(id) = self.by_webview.get(&wv).copied() {
+                    self.load_in_tab(id, url);
+                }
+            },
+            EngineEvent::Closed(wv) => {
+                if let Some(id) = self.by_webview.get(&wv).copied() {
+                    self.close_tab(id);
+                }
+            },
+            EngineEvent::Crashed(wv, reason) => {
+                tracing::error!("a aba travou: {reason}");
+                if let Some(id) = self.by_webview.get(&wv).copied() {
+                    self.tabs.update(id, |t| {
+                        t.loading = false;
+                        t.title = "Esta página travou".into();
+                    });
+                    self.mark_changed();
+                }
+            },
+        }
+    }
+
+    fn record_visit(&mut self, id: TabId) {
+        if self.private {
+            return;
+        }
+        let Some(tab) = self.tabs.get(id) else { return };
+        let Some(url) = tab.url.clone() else { return };
+        let title = (!tab.title.is_empty()).then(|| tab.title.clone());
+        let typed = self.typed.remove(&id);
+        if let Err(e) = self.store.record_visit(&url, title.as_deref(), typed) {
+            tracing::error!("erro ao gravar histórico: {e}");
+        }
+    }
+
+    fn handle_ui_message(&mut self, msg: UiMessage) {
+        match msg {
+            UiMessage::Command(cmd) => self.execute(cmd),
+            UiMessage::Ui(action) => match action {
+                UiAction::UiReady => {
+                    self.ui_ready = true;
+                    self.ui_dirty = true;
+                },
+                UiAction::Navigate { input } => self.navigate_input(&input),
+                UiAction::Activate { id } => self.activate(TabId(id)),
+                UiAction::Close { id } => self.close_tab(TabId(id)),
+                UiAction::Pin { id, pinned } => {
+                    self.tabs.set_pinned(TabId(id), pinned);
+                    self.mark_changed();
+                },
+                UiAction::UiHeight { px } => {
+                    let px = px.clamp(TOOLBAR_CSS_HEIGHT, 600.0);
+                    if (px - self.ui_css_height).abs() > 0.5 {
+                        self.ui_css_height = px;
+                        self.relayout();
+                    }
+                },
+                UiAction::UiFocus => {
+                    self.ui_focused = true;
+                    if let Some(w) = self.active_webview() {
+                        w.set_focused(false);
+                    }
+                },
+                UiAction::FocusContent => self.focus_content(),
+                UiAction::ShieldToggle => self.toggle_shield_for_active(),
+            },
+        }
+        self.window.request_redraw();
+    }
+
+    fn push_ui_state(&mut self) {
+        self.ui_dirty = false;
+        let active = self.tabs.active();
+        let url = active.and_then(|t| t.url.clone());
+        let display_url = match &url {
+            Some(u) if is_new_tab_url(u) => String::new(),
+            Some(u) => u.to_string(),
+            None => String::new(),
+        };
+        let bookmarked = url
+            .as_ref()
+            .and_then(|u| self.store.bookmark_for(u).ok().flatten())
+            .is_some();
+        let shield_on = {
+            let shield = self.shield.borrow();
+            shield.enabled() && url.as_ref().is_none_or(|u| shield.site_enabled(u))
+        };
+        let state = UiState {
+            tabs: self
+                .tabs
+                .tabs()
+                .iter()
+                .map(|t| UiTab {
+                    id: t.id.0,
+                    title: t.display_title(),
+                    active: Some(t.id) == self.tabs.active_id(),
+                    loading: t.loading,
+                    pinned: t.pinned,
+                })
+                .collect(),
+            display_url,
+            secure: url.as_ref().is_some_and(|u| matches!(u.scheme(), "https" | "arara")),
+            loading: active.is_some_and(|t| t.loading),
+            can_back: active.is_some_and(|t| t.can_go_back),
+            can_forward: active.is_some_and(|t| t.can_go_forward),
+            bookmarked,
+            shield_on,
+            blocked: active.map(|t| t.blocked_requests).unwrap_or(0),
+            private: self.private,
+        };
+        match serde_json::to_string(&state) {
+            Ok(json) => self
+                .ui_webview
+                .evaluate_javascript(format!("window.arara && arara.render({json})"), |_| {}),
+            Err(e) => tracing::error!("estado da UI não serializável: {e}"),
+        }
+    }
+
+    fn update_window_title(&self) {
+        let title = self.tabs.active().map(|t| t.display_title()).unwrap_or_default();
+        let suffix = if self.private { "Arara (privativo)" } else { "Arara" };
+        if title.is_empty() {
+            self.window.set_title(suffix);
+        } else {
+            self.window.set_title(&format!("{title} — {suffix}"));
+        }
+    }
+
+    pub fn save_session(&mut self, clean_exit: bool) {
+        self.session_dirty = false;
+        if self.private || self.profile.ephemeral {
+            return;
+        }
+        let size = self.window.inner_size().to_logical::<u32>(self.window.scale_factor());
+        let session = Session {
+            windows: vec![WindowSnapshot::capture(&self.tabs, Some((size.width, size.height)))],
+            clean_exit,
+            ..Default::default()
+        };
+        if let Err(e) = session.save(&self.profile.session_file()) {
+            tracing::error!("não foi possível salvar a sessão: {e}");
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Layout e pintura
+    // ------------------------------------------------------------------
+
+    pub fn resized(&mut self, size: PhysicalSize<u32>) {
+        let _ = self.window_ctx.make_current();
+        self.window_ctx.resize(size);
+        self.relayout();
+    }
+
+    pub fn scale_changed(&mut self) {
+        let hidpi = Scale::new(self.hidpi());
+        self.ui_webview.set_hidpi_scale_factor(hidpi);
+        for webview in self.webviews.values() {
+            webview.set_hidpi_scale_factor(hidpi);
+        }
+        self.resized(self.window.inner_size());
+    }
+
+    fn relayout(&mut self) {
+        let size = self.window.inner_size();
+        let width = size.width.max(1);
+        let ui_h = self.ui_px().min(size.height.max(1)).max(1);
+        let content_h = size.height.saturating_sub(self.toolbar_px()).max(1);
+        self.ui_webview.resize(PhysicalSize::new(width, ui_h));
+        for webview in self.webviews.values() {
+            webview.resize(PhysicalSize::new(width, content_h));
+        }
+        self.window.request_redraw();
+    }
+
+    pub fn paint(&mut self) {
+        let size = self.window.inner_size();
+        let (w, h) = (size.width as i32, size.height as i32);
+        let toolbar = self.toolbar_px() as i32;
+        let ui_h = (self.ui_px() as i32).min(h);
+
+        if let Some(webview) = self.active_webview() {
+            webview.paint();
+        }
+        self.ui_webview.paint();
+
+        if self.window_ctx.make_current().is_err() {
+            return;
+        }
+        self.window_ctx.prepare_for_rendering();
+        let gl = self.window_ctx.glow_gl_api();
+        // Coordenadas OpenGL: origem no canto inferior esquerdo.
+        if self.active_webview().is_some() {
+            if let Some(blit) = self.content_ctx.render_to_parent_callback() {
+                blit(&gl, Rect::new(Point2D::new(0, 0), Size2D::new(w, (h - toolbar).max(1))));
+            }
+        }
+        // A UI é desenhada por último: a lista de sugestões fica sobre o conteúdo.
+        if let Some(blit) = self.ui_ctx.render_to_parent_callback() {
+            blit(&gl, Rect::new(Point2D::new(0, h - ui_h), Size2D::new(w, ui_h)));
+        }
+        self.take_scheduled_screenshot(w, h);
+        self.window_ctx.present();
+    }
+
+    /// Salva a imagem da janela (já composta, antes do `present`) se a
+    /// captura agendada venceu. Usado em testes automatizados e no CI.
+    fn take_scheduled_screenshot(&mut self, w: i32, h: i32) {
+        let due = self.screenshot.as_ref().is_some_and(|(_, at)| std::time::Instant::now() >= *at);
+        if !due {
+            return;
+        }
+        let Some((path, _)) = self.screenshot.take() else { return };
+        let rect = servo::DeviceIntRect::from_size(servo::DeviceIntSize::new(w, h));
+        match self.window_ctx.read_to_image(rect) {
+            Some(image) => match image.save(&path) {
+                Ok(()) => tracing::info!("captura salva em {}", path.display()),
+                Err(e) => tracing::error!("falha ao salvar captura: {e}"),
+            },
+            None => tracing::error!("não foi possível ler a imagem da janela"),
+        }
+        self.quit_requested = true;
+    }
+
+    /// Pede uma nova pintura se há captura agendada vencida.
+    pub fn tick(&mut self) {
+        if self.screenshot.as_ref().is_some_and(|(_, at)| std::time::Instant::now() >= *at) {
+            self.window.request_redraw();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Entrada
+    // ------------------------------------------------------------------
+
+    /// Ponto do cursor relativo à webview sob ele.
+    fn target_at(&self, pos: PhysicalPosition<f64>) -> (bool, DevicePoint) {
+        let y = pos.y as f32;
+        let in_ui = y < self.ui_px() as f32 && (y < self.toolbar_px() as f32 || self.ui_css_height > TOOLBAR_CSS_HEIGHT);
+        if in_ui {
+            (true, DevicePoint::new(pos.x as f32, y))
+        } else {
+            (false, DevicePoint::new(pos.x as f32, y - self.toolbar_px() as f32))
+        }
+    }
+
+    pub fn cursor_moved(&mut self, pos: PhysicalPosition<f64>) {
+        self.cursor = pos;
+        let (in_ui, point) = self.target_at(pos);
+        if in_ui != self.pointer_in_ui {
+            let left = if in_ui { self.active_webview().cloned() } else { Some(self.ui_webview.clone()) };
+            if let Some(w) = left {
+                w.notify_input_event(InputEvent::MouseLeftViewport(MouseLeftViewportEvent::default()));
+            }
+            self.pointer_in_ui = in_ui;
+        }
+        let event = InputEvent::MouseMove(MouseMoveEvent::new(point.into()));
+        if in_ui {
+            self.ui_webview.notify_input_event(event);
+        } else if let Some(w) = self.active_webview() {
+            w.notify_input_event(event);
+        }
+    }
+
+    pub fn mouse_input(&mut self, state: ElementState, button: winit::event::MouseButton) {
+        let (in_ui, point) = self.target_at(self.cursor);
+        let button = match button {
+            winit::event::MouseButton::Left => MouseButton::Primary,
+            winit::event::MouseButton::Right => MouseButton::Secondary,
+            winit::event::MouseButton::Middle => MouseButton::Auxiliary,
+            winit::event::MouseButton::Back => {
+                if state == ElementState::Pressed {
+                    self.execute(Command::Back);
+                }
+                return;
+            },
+            winit::event::MouseButton::Forward => {
+                if state == ElementState::Pressed {
+                    self.execute(Command::Forward);
+                }
+                return;
+            },
+            winit::event::MouseButton::Other(_) => return,
+        };
+        let action = match state {
+            ElementState::Pressed => MouseButtonAction::Down,
+            ElementState::Released => MouseButtonAction::Up,
+        };
+        if state == ElementState::Pressed {
+            if in_ui {
+                self.ui_focused = true;
+                self.ui_webview.set_focused(true);
+                if let Some(w) = self.active_webview() {
+                    w.set_focused(false);
+                }
+            } else if self.ui_focused {
+                // Clicar no conteúdo tira o foco da omnibox.
+                self.ui_webview.evaluate_javascript("document.activeElement && document.activeElement.blur()", |_| {});
+                self.focus_content();
+            }
+        }
+        let event = InputEvent::MouseButton(MouseButtonEvent::new(action, button, point.into()));
+        if in_ui {
+            self.ui_webview.notify_input_event(event);
+        } else if let Some(w) = self.active_webview() {
+            w.notify_input_event(event);
+        }
+    }
+
+    pub fn mouse_wheel(&mut self, delta: MouseScrollDelta) {
+        let (in_ui, point) = self.target_at(self.cursor);
+        let (dx, dy, mode) = match delta {
+            MouseScrollDelta::LineDelta(dx, dy) => ((dx * 76.0) as f64, (dy * 76.0) as f64, WheelMode::DeltaLine),
+            MouseScrollDelta::PixelDelta(d) => (d.x, d.y, WheelMode::DeltaPixel),
+        };
+        let event = InputEvent::Wheel(WheelEvent::new(WheelDelta { x: dx, y: dy, z: 0.0, mode }, point.into()));
+        if in_ui {
+            self.ui_webview.notify_input_event(event);
+        } else if let Some(w) = self.active_webview() {
+            w.notify_input_event(event);
+        }
+    }
+
+    pub fn modifiers_changed(&mut self, modifiers: ModifiersState) {
+        self.modifiers = modifiers;
+    }
+
+    pub fn keyboard_input(&mut self, event: &KeyEvent) {
+        if event.state == ElementState::Pressed {
+            let name = keys::shortcut_key_name(&event.logical_key);
+            let shortcut = Shortcut {
+                primary: keys::primary_modifier(self.modifiers),
+                shift: self.modifiers.shift_key(),
+                alt: self.modifiers.alt_key(),
+                key: &name,
+            };
+            if let Some(command) = shortcut.command() {
+                // Esc só para o carregamento se a página estiver carregando;
+                // caso contrário ele pertence à página (fechar modais etc.).
+                let loading = self.tabs.active().is_some_and(|t| t.loading);
+                if command != Command::Stop || loading {
+                    self.execute(command);
+                    return;
+                }
+            }
+            if keys::primary_modifier(self.modifiers) {
+                let action = match name.as_str() {
+                    "c" => Some(servo::ClipboardAction::Copy),
+                    "x" => Some(servo::ClipboardAction::Cut),
+                    "v" => Some(servo::ClipboardAction::Paste),
+                    _ => None,
+                };
+                if let Some(action) = action {
+                    let target = if self.ui_focused { Some(self.ui_webview.clone()) } else { self.active_webview().cloned() };
+                    if let Some(w) = target {
+                        w.notify_input_event(InputEvent::EditingAction(action));
+                    }
+                    return;
+                }
+            }
+        }
+        let dom_event = InputEvent::Keyboard(keys::to_keyboard_event(event, self.modifiers));
+        if self.ui_focused {
+            self.ui_webview.notify_input_event(dom_event);
+        } else if let Some(w) = self.active_webview() {
+            w.notify_input_event(dom_event);
+        }
+    }
+}
+
+fn is_new_tab_url(url: &Url) -> bool {
+    url.scheme() == "arara" && url.host_str() == Some("newtab")
+}
+
+fn to_cursor_icon(cursor: Cursor) -> CursorIcon {
+    match cursor {
+        Cursor::Pointer => CursorIcon::Pointer,
+        Cursor::Text | Cursor::VerticalText => CursorIcon::Text,
+        Cursor::Wait => CursorIcon::Wait,
+        Cursor::Progress => CursorIcon::Progress,
+        Cursor::Help => CursorIcon::Help,
+        Cursor::Crosshair => CursorIcon::Crosshair,
+        Cursor::Move | Cursor::AllScroll => CursorIcon::Move,
+        Cursor::Grab => CursorIcon::Grab,
+        Cursor::Grabbing => CursorIcon::Grabbing,
+        Cursor::NotAllowed | Cursor::NoDrop => CursorIcon::NotAllowed,
+        Cursor::ColResize | Cursor::EResize | Cursor::WResize | Cursor::EwResize => CursorIcon::EwResize,
+        Cursor::RowResize | Cursor::NResize | Cursor::SResize | Cursor::NsResize => CursorIcon::NsResize,
+        _ => CursorIcon::Default,
+    }
+}

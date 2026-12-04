@@ -10,12 +10,23 @@ name = "arara"
 path = "src/main.rs"
 
 [dependencies]
-arara-engine.workspace = true
+arara-core.workspace = true
+arara-net.workspace = true
+arara-privacy.workspace = true
+arara-storage.workspace = true
+# Todo acesso ao motor passa pelo arara-engine.
+servo = { path = "../arara-engine", package = "arara-engine" }
 winit.workspace = true
 url.workspace = true
 euclid.workspace = true
 rustls.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+http = "1"
+getrandom = "0.3"
+keyboard-types = "0.8"
 
 [lints]
 workspace = true

@@ -1,1 +1,334 @@
-fn main() { let _ = arara_engine::servo::ServoBuilder::default(); }
+//! Arara Browser — ponto de entrada.
+//!
+//! Uso: `arara [--private] [--no-restore] [--single-process] [--profile NOME] [URL...]`
+
+mod browser;
+mod delegate;
+mod keys;
+mod protocol;
+mod ui;
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+use std::sync::mpsc;
+
+use arara_core::Profile;
+use arara_net::SearchEngine;
+use arara_privacy::Shield;
+use arara_storage::Store;
+use servo::protocol_handler::ProtocolRegistry;
+use servo::{EventLoopWaker, Opts, RenderingContext, ServoBuilder, WindowRenderingContext};
+use winit::application::ApplicationHandler;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+use winit::window::{Window, WindowId};
+
+use crate::browser::{Browser, BrowserConfig};
+use crate::protocol::{AraraProtocol, UiChannel};
+
+#[derive(Debug, Default)]
+struct Args {
+    private: bool,
+    no_restore: bool,
+    single_process: bool,
+    profile: Option<String>,
+    /// Salva uma captura da janela após `screenshot_delay` segundos e sai (testes/CI).
+    screenshot: Option<PathBuf>,
+    screenshot_delay: u64,
+    urls: Vec<String>,
+}
+
+fn parse_args(raw: impl Iterator<Item = String>) -> Args {
+    let mut args = Args::default();
+    let mut raw = raw.peekable();
+    while let Some(arg) = raw.next() {
+        match arg.as_str() {
+            "--private" => args.private = true,
+            "--no-restore" => args.no_restore = true,
+            "--single-process" => args.single_process = true,
+            "--profile" => args.profile = raw.next(),
+            "--screenshot" => args.screenshot = raw.next().map(PathBuf::from),
+            "--screenshot-delay" => {
+                args.screenshot_delay = raw.next().and_then(|s| s.parse().ok()).unwrap_or(6)
+            },
+            s if s.starts_with("--") => eprintln!("opção desconhecida ignorada: {s}"),
+            _ => args.urls.push(arg),
+        }
+    }
+    args
+}
+
+/// Diretório raiz dos perfis. `ARARA_PROFILE_DIR` permite manter tudo fora
+/// do disco do sistema (usado no desenvolvimento).
+fn profiles_root() -> PathBuf {
+    if let Ok(dir) = std::env::var("ARARA_PROFILE_DIR") {
+        return PathBuf::from(dir);
+    }
+    let base = if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else if cfg!(target_os = "windows") {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+    };
+    base.unwrap_or_else(std::env::temp_dir).join("Arara").join("Profiles")
+}
+
+fn random_token() -> String {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("gerador aleatório do sistema indisponível");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Wake;
+
+#[derive(Clone)]
+struct Waker(EventLoopProxy<Wake>);
+
+impl EventLoopWaker for Waker {
+    fn clone_box(&self) -> Box<dyn EventLoopWaker> {
+        Box::new(self.clone())
+    }
+    fn wake(&self) {
+        let _ = self.0.send_event(Wake);
+    }
+}
+
+enum App {
+    Starting { proxy: EventLoopProxy<Wake>, args: Args },
+    Running(Box<Browser>),
+    Done,
+}
+
+impl App {
+    fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<Browser, String> {
+        let App::Starting { proxy, args } = self else { return Err("estado inválido".into()) };
+
+        // Perfil.
+        let (profile, store_path) = if args.private {
+            let dir = std::env::temp_dir().join(format!("arara-privativo-{}", std::process::id()));
+            (Profile::ephemeral(dir), None)
+        } else {
+            let root = profiles_root();
+            let name = args.profile.clone().unwrap_or_else(|| "Default".into());
+            let profile = Profile::open(&root, &name).map_err(|e| e.to_string())?;
+            let db = profile.history_db();
+            (profile, Some(db))
+        };
+        let open_store = |path: &Option<PathBuf>| match path {
+            Some(p) => Store::open(p),
+            None => Store::in_memory(),
+        };
+        let store = open_store(&store_path).map_err(|e| e.to_string())?;
+        let protocol_store = match &store_path {
+            Some(p) => Some(Store::open(p).map_err(|e| e.to_string())?),
+            None => None,
+        };
+
+        // Proteção.
+        let lists_dir = profile.dir.join("filter-lists");
+        let shield = Shield::new(Some(&lists_dir));
+        tracing::info!("proteção ativa com {} regras", shield.rule_count());
+        let shield = Rc::new(RefCell::new(shield));
+        let engines = SearchEngine::defaults();
+        let blocked_total = Arc::new(AtomicU64::new(0));
+
+        // Canal UI → núcleo.
+        let (ui_tx, ui_rx) = mpsc::channel();
+        let wake_proxy = proxy.clone();
+        let mut registry = ProtocolRegistry::with_internal_protocols();
+        registry
+            .register(
+                "arara",
+                AraraProtocol::new(
+                    random_token(),
+                    UiChannel {
+                        sender: ui_tx,
+                        wake: Box::new(move || {
+                            let _ = wake_proxy.send_event(Wake);
+                        }),
+                    },
+                    protocol_store,
+                    engines.clone(),
+                    blocked_total.clone(),
+                ),
+            )
+            .map_err(|e| format!("{e:?}"))?;
+
+        // Janela e contexto de renderização.
+        let display_handle = event_loop.display_handle().map_err(|e| e.to_string())?;
+        let attributes = Window::default_attributes()
+            .with_title("Arara")
+            .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 820.0))
+            .with_min_inner_size(winit::dpi::LogicalSize::new(480.0, 320.0));
+        let window = Rc::new(event_loop.create_window(attributes).map_err(|e| e.to_string())?);
+        let window_handle = window.window_handle().map_err(|e| e.to_string())?;
+        let window_ctx = Rc::new(
+            WindowRenderingContext::new(display_handle, window_handle, window.inner_size())
+                .map_err(|e| format!("{e:?}"))?,
+        );
+        let _ = window_ctx.make_current();
+
+        // Motor.
+        let mut opts = Opts::default();
+        opts.multiprocess = !args.single_process;
+        opts.config_dir = Some(profile.engine_data_dir());
+        opts.temporary_storage = args.private;
+        let servo = ServoBuilder::default()
+            .opts(opts)
+            .protocol_registry(registry)
+            .event_loop_waker(Box::new(Waker(proxy.clone())))
+            .build();
+
+        let initial_urls = args
+            .urls
+            .iter()
+            .filter_map(|u| arara_net::classify(u, &engines).map(|r| r.url().clone()))
+            .collect();
+        if let Some(_path) = &args.screenshot {
+            let delay = std::time::Duration::from_secs(args.screenshot_delay.max(1));
+            let proxy = proxy.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(delay);
+                let _ = proxy.send_event(Wake);
+            });
+        }
+        let config = BrowserConfig {
+            profile,
+            private: args.private,
+            initial_urls,
+            restore_session: !args.no_restore,
+            screenshot: args.screenshot.clone().map(|p| {
+                (p, std::time::Instant::now() + std::time::Duration::from_secs(args.screenshot_delay.max(1)))
+            }),
+        };
+        Ok(Browser::new(window, servo, window_ctx, config, store, shield, engines, ui_rx, blocked_total))
+    }
+}
+
+impl ApplicationHandler<Wake> for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if !matches!(self, App::Starting { .. }) {
+            return;
+        }
+        match self.start(event_loop) {
+            Ok(browser) => *self = App::Running(Box::new(browser)),
+            Err(e) => {
+                eprintln!("Arara: falha ao iniciar: {e}");
+                *self = App::Done;
+                event_loop.exit();
+            },
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, _event: Wake) {
+        if let App::Running(browser) = self {
+            browser.servo().spin_event_loop();
+            browser.process_pending();
+            browser.tick();
+            if browser.quit_requested() {
+                self.shutdown(event_loop);
+            }
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let App::Running(browser) = self else { return };
+        browser.servo().spin_event_loop();
+        match event {
+            WindowEvent::CloseRequested => {
+                self.shutdown(event_loop);
+                return;
+            },
+            WindowEvent::RedrawRequested => browser.paint(),
+            WindowEvent::Resized(size) => browser.resized(size),
+            WindowEvent::ScaleFactorChanged { .. } => browser.scale_changed(),
+            WindowEvent::CursorMoved { position, .. } => browser.cursor_moved(position),
+            WindowEvent::MouseInput { state, button, .. } => browser.mouse_input(state, button),
+            WindowEvent::MouseWheel { delta, .. } => browser.mouse_wheel(delta),
+            WindowEvent::ModifiersChanged(m) => browser.modifiers_changed(m.state()),
+            WindowEvent::KeyboardInput { event, .. } => browser.keyboard_input(&event),
+            _ => {},
+        }
+        browser.process_pending();
+        if browser.quit_requested() {
+            self.shutdown(event_loop);
+        }
+    }
+}
+
+impl App {
+    fn shutdown(&mut self, event_loop: &ActiveEventLoop) {
+        if let App::Running(browser) = self {
+            browser.save_session(true);
+        }
+        *self = App::Done;
+        event_loop.exit();
+    }
+}
+
+fn main() {
+    // Processos de conteúdo (renderers) são este mesmo binário relançado pelo Servo.
+    let mut raw = std::env::args().skip(1);
+    if let Some(first) = raw.next() {
+        if first == "--content-process" {
+            let token = raw.next().expect("token do processo de conteúdo ausente");
+            servo::run_content_process(token);
+            return;
+        }
+    }
+
+    tracing_subscriber_init();
+    rustls::crypto::aws_lc_rs::default_provider()
+        .install_default()
+        .expect("provedor criptográfico já instalado");
+
+    let mut args = parse_args(std::env::args().skip(1));
+    if args.screenshot_delay == 0 {
+        args.screenshot_delay = 6;
+    }
+    let event_loop = EventLoop::<Wake>::with_user_event().build().expect("falha ao criar o loop de eventos");
+    let proxy = event_loop.create_proxy();
+    let mut app = App::Starting { proxy, args };
+    if let Err(e) = event_loop.run_app(&mut app) {
+        eprintln!("Arara: erro no loop de eventos: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn tracing_subscriber_init() {
+    let filter = std::env::var("ARARA_LOG").unwrap_or_else(|_| "warn,arara=info".into());
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
+        .try_init();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_args() {
+        let a = parse_args(
+            ["--private", "--profile", "Trabalho", "exemplo.com", "--x"].into_iter().map(String::from),
+        );
+        assert!(a.private);
+        assert_eq!(a.profile.as_deref(), Some("Trabalho"));
+        assert_eq!(a.urls, vec!["exemplo.com"]);
+    }
+
+    #[test]
+    fn tokens_are_random_hex() {
+        let (a, b) = (random_token(), random_token());
+        assert_eq!(a.len(), 32);
+        assert_ne!(a, b);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+}

@@ -14,3 +14,5 @@ export PIP_CACHE_DIR="$ARARA_ROOT/.toolchain/cache/pip"
 export SCCACHE_DIR="$ARARA_ROOT/.toolchain/cache/sccache"
 export HOMEBREW_CACHE="$ARARA_ROOT/.toolchain/cache/homebrew"
 export PATH="$CARGO_HOME/bin:$ARARA_ROOT/.toolchain/bin:$PATH"
+# Perfis de desenvolvimento ficam no volume do projeto.
+export ARARA_PROFILE_DIR="$ARARA_ROOT/.toolchain/profiles"

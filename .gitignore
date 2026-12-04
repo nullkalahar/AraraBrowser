@@ -3,3 +3,4 @@
 /third_party/servo/target/
 .DS_Store
 *.swp
+/.profiles/

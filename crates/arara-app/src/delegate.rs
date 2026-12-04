@@ -1,0 +1,189 @@
+//! Delegates do Servo: recebem notificações do motor.
+//!
+//! Os callbacks do Servo acontecem dentro de `Servo::spin_event_loop`. Para
+//! nunca reentrar no estado do navegador durante essas chamadas, os delegates
+//! só enfileiram [`EngineEvent`]s, processados logo depois pelo `Browser`.
+//! As exceções são decisões síncronas (bloquear uma requisição, criar a
+//! webview de um pop-up), que usam apenas estado compartilhado imutável ou de
+//! empréstimo curto.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use arara_privacy::{Decision, ResourceType, Shield};
+use servo::{
+    CreateNewWebViewRequest, Cursor, LoadStatus, NavigationRequest, OffscreenRenderingContext,
+    WebResourceLoad, WebResourceResponse, WebView, WebViewDelegate, WebViewId,
+};
+use url::Url;
+use winit::window::Window;
+
+pub enum EngineEvent {
+    UrlChanged(WebViewId, Url),
+    TitleChanged(WebViewId, Option<String>),
+    LoadStatus(WebViewId, LoadStatus),
+    HistoryChanged(WebViewId),
+    CursorChanged(Cursor),
+    NewWebView { opener: WebViewId, webview: WebView },
+    Closed(WebViewId),
+    Crashed(WebViewId, String),
+    Blocked(WebViewId),
+    /// Recarregar `WebViewId` em outra URL (ex.: sem parâmetros de rastreio).
+    Redirect(WebViewId, Url),
+    UiLoaded,
+}
+
+pub type EventQueue = Rc<RefCell<VecDeque<EngineEvent>>>;
+
+/// Delegate das abas de conteúdo.
+pub struct ContentDelegate {
+    pub window: Rc<Window>,
+    pub events: EventQueue,
+    pub shield: Rc<RefCell<Shield>>,
+    pub content_ctx: Rc<OffscreenRenderingContext>,
+    pub hidpi: f32,
+    pub blocked_total: Arc<AtomicU64>,
+    pub me: RefCell<Weak<ContentDelegate>>,
+}
+
+impl ContentDelegate {
+    fn push(&self, event: EngineEvent) {
+        self.events.borrow_mut().push_back(event);
+        // Garante que o loop principal processe a fila.
+        self.window.request_redraw();
+    }
+}
+
+fn resource_type(destination: &str, main_frame: bool) -> ResourceType {
+    if main_frame {
+        return ResourceType::Document;
+    }
+    match destination {
+        "Document" => ResourceType::Document,
+        "IFrame" | "Frame" | "Embed" | "Object" => ResourceType::SubDocument,
+        "Script" | "Worker" | "SharedWorker" | "ServiceWorker" | "AudioWorklet" | "PaintWorklet" => {
+            ResourceType::Script
+        },
+        "Style" | "Xslt" => ResourceType::Stylesheet,
+        "Image" => ResourceType::Image,
+        "Font" => ResourceType::Font,
+        "Audio" | "Video" | "Track" => ResourceType::Media,
+        "Report" => ResourceType::Ping,
+        "None" | "Json" | "Manifest" => ResourceType::Xhr,
+        _ => ResourceType::Other,
+    }
+}
+
+impl WebViewDelegate for ContentDelegate {
+    fn notify_new_frame_ready(&self, _webview: WebView) {
+        self.window.request_redraw();
+    }
+
+    fn notify_url_changed(&self, webview: WebView, url: Url) {
+        self.push(EngineEvent::UrlChanged(webview.id(), url));
+    }
+
+    fn notify_page_title_changed(&self, webview: WebView, title: Option<String>) {
+        self.push(EngineEvent::TitleChanged(webview.id(), title));
+    }
+
+    fn notify_load_status_changed(&self, webview: WebView, status: LoadStatus) {
+        self.push(EngineEvent::LoadStatus(webview.id(), status));
+    }
+
+    fn notify_history_changed(&self, webview: WebView, _entries: Vec<Url>, _current: usize) {
+        self.push(EngineEvent::HistoryChanged(webview.id()));
+    }
+
+    fn notify_cursor_changed(&self, _webview: WebView, cursor: Cursor) {
+        self.push(EngineEvent::CursorChanged(cursor));
+    }
+
+    fn notify_closed(&self, webview: WebView) {
+        self.push(EngineEvent::Closed(webview.id()));
+    }
+
+    fn notify_crashed(&self, webview: WebView, reason: String, _backtrace: Option<String>) {
+        self.push(EngineEvent::Crashed(webview.id(), reason));
+    }
+
+    fn request_navigation(&self, webview: WebView, request: NavigationRequest) {
+        // Navegações de topo perdem parâmetros de rastreamento (utm_*, fbclid…).
+        if self.shield.borrow().enabled() {
+            if let Some(clean) = arara_privacy::strip_tracking_params(&request.url) {
+                request.deny();
+                self.push(EngineEvent::Redirect(webview.id(), clean));
+                return;
+            }
+        }
+        request.allow();
+    }
+
+    fn request_create_new(&self, parent: WebView, request: CreateNewWebViewRequest) {
+        // `window.open` e links com `target=_blank` viram uma nova aba.
+        let Some(me) = self.me.borrow().upgrade() else { return };
+        let webview = request
+            .builder(self.content_ctx.clone())
+            .hidpi_scale_factor(euclid::Scale::new(self.hidpi))
+            .delegate(me)
+            .build();
+        self.push(EngineEvent::NewWebView { opener: parent.id(), webview });
+    }
+
+    fn load_web_resource(&self, webview: WebView, load: WebResourceLoad) {
+        let request = load.request();
+        let url = request.url.as_url().clone();
+        let destination = format!("{:?}", request.destination);
+        let kind = resource_type(&destination, request.is_for_main_frame);
+        if kind == ResourceType::Document {
+            // Documentos de topo são tratados em `request_navigation`.
+            return;
+        }
+        let page = webview.url();
+        let decision = self.shield.borrow().check(&url, page.as_ref(), kind);
+        if let Decision::Block { .. } = decision {
+            tracing::debug!("bloqueado: {url}");
+            self.blocked_total.fetch_add(1, Ordering::Relaxed);
+            load.intercept(
+                WebResourceResponse::new(url).status_code(http::StatusCode::FORBIDDEN),
+            )
+            .cancel();
+            self.push(EngineEvent::Blocked(webview.id()));
+        }
+    }
+}
+
+/// Delegate da webview da interface.
+pub struct UiDelegate {
+    pub window: Rc<Window>,
+    pub events: EventQueue,
+}
+
+impl WebViewDelegate for UiDelegate {
+    fn notify_new_frame_ready(&self, _webview: WebView) {
+        self.window.request_redraw();
+    }
+
+    fn notify_load_status_changed(&self, _webview: WebView, status: LoadStatus) {
+        if status == LoadStatus::Complete {
+            self.events.borrow_mut().push_back(EngineEvent::UiLoaded);
+            self.window.request_redraw();
+        }
+    }
+
+    fn show_console_message(&self, _webview: WebView, _level: servo::ConsoleLogLevel, message: String) {
+        tracing::info!("[ui] {message}");
+    }
+
+    fn request_navigation(&self, _webview: WebView, request: NavigationRequest) {
+        // A interface nunca sai de `arara://ui/`.
+        if request.url.scheme() == "arara" && request.url.host_str() == Some("ui") {
+            request.allow();
+        } else {
+            request.deny();
+        }
+    }
+}

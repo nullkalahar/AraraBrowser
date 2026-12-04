@@ -14,6 +14,7 @@ url = { version = "2.5", features = ["serde"] }
 winit = "0.30.13"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 tracing = "0.1.44"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -21,7 +22,6 @@ rusqlite = { version = "0.38", features = ["bundled"] }
 tempfile = "3"
 
 arara-core = { path = "crates/arara-core" }
-arara-engine = { path = "crates/arara-engine" }
 arara-storage = { path = "crates/arara-storage" }
 arara-privacy = { path = "crates/arara-privacy" }
 arara-net = { path = "crates/arara-net" }
@@ -38,6 +38,9 @@ todo = "warn"
 debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
+# As asserções de debug do Servo são para quem desenvolve o motor; algumas
+# viram `unreachable!` em sites reais. Nosso código continua com elas.
+debug-assertions = false
 
 [profile.release]
 lto = "thin"
