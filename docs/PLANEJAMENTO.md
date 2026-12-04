@@ -273,11 +273,56 @@ Contratar cedo pessoas com experiência em Servo, Gecko ou Chromium — o conhec
 
 ---
 
-## 11. Próximos passos imediatos (2 primeiras semanas)
+## 11. Estado da execução (atualizado em 04/12/2026)
 
-1. Instalar toolchain: `rustup` (stable + nightly), dependências de build do Servo (Python, LLVM/clang, GStreamer, etc.). Rust **não está instalado** nesta máquina ainda.
-2. **Atenção ao disco:** este projeto está num NAS (`/Volumes/S_NAS`). Compilar o Servo gera dezenas de GB e milhares de arquivos pequenos — fica muito lento via rede. Usar `CARGO_TARGET_DIR` num SSD local (ou clonar o código no SSD e usar o NAS só como backup).
-3. `git init`, criar o workspace Cargo da seção 2.3 com `arara-app` e `arara-engine`.
-4. Adicionar o Servo (crate `servo` ou fork como submodule, fixado em commit) e abrir a primeira janela navegando para uma URL.
-5. Configurar CI básico (GitHub Actions) para macOS, Windows e Linux.
-6. Escrever os primeiros ADRs: UI, IPC, estratégia de fork.
+Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
+
+### Fase 0 — Fundação
+| Item | Estado | Onde |
+|---|---|---|
+| Toolchain Rust isolada no volume do projeto | ✅ | `env.sh`, ADR 0006 |
+| Workspace Cargo + `arara-engine` sobre Servo 0.8 | ✅ | `Cargo.toml`, ADR 0001 |
+| CI macOS/Windows/Linux, clippy, fmt, cargo-deny | ✅ (definido; roda ao publicar no GitHub) | `.github/workflows/ci.yml`, `deny.toml` |
+| Testes unitários (núcleo + app) | ✅ | `cargo test --workspace` |
+| Testes de ponta a ponta com capturas | ✅ | `tests/e2e/`, `--script` |
+| ADRs iniciais | ✅ | `docs/adr/` |
+| Painel de compat top-1.000 e WPT no CI | ⬜ | — |
+| Bancada de benchmarks | ⬜ | — |
+| Negociações (Widevine, Safe Browsing, busca) | ⬜ | ação de negócio, fora do código |
+
+### Fase 1 — Núcleo do navegador
+| Item | Estado |
+|---|---|
+| Janela, abas, omnibox, histórico, favoritos, sessões, perfis | ✅ |
+| UI em HTML renderizada pelo Servo e composta via GL | ✅ |
+| Pop-ups: `<select>`, menu de contexto, diálogos | ✅ |
+| Configurações persistentes, limpeza de dados | ✅ |
+| Bloqueador + listas EasyList/EasyPrivacy atualizadas | ✅ |
+| Multiprocesso (processos de conteúdo) | 🟡 ligado; falta garantir 1 processo por site |
+| Sandbox por SO | ⬜ (o `gaol` do Servo não cobre aarch64/Windows) |
+| Atualizador assinado | ⬜ |
+| Crash reporting (minidumps) | ⬜ |
+| Empacotamento macOS (.app/.dmg, ícone, assinatura ad-hoc) | ✅ script; notarização exige conta Apple Developer |
+| Empacotamento Windows/Linux | ⬜ |
+
+### Fases 2–5
+Não iniciadas. Itens com dependência direta do motor (downloads, localizar na
+página, DevTools, WebRTC, DRM, mídia) exigem trabalho no Servo; o caminho é
+contribuir upstream ou manter patches via `[patch.crates-io]` (ADR 0001).
+
+### Observações do trabalho até aqui
+- Servo 0.8 renderiza bem sites reais testados (example.com, UOL).
+- Um `unreachable!` do Servo com asserções de debug derrubava o processo de
+  conteúdo em sites pesados; desligamos asserções de debug das dependências
+  no perfil `dev` (em release elas já não existem).
+- O processo de conteúdo que travou não derrubou o navegador: o isolamento já funciona.
+
+## 12. Próximos passos
+
+1. Sandbox do processo de conteúdo no macOS (Seatbelt) e garantia de processo por site.
+2. Downloads e "localizar na página" (exigem trabalho no Servo).
+3. Painel de compatibilidade: top-1.000 com capturas diárias via `--screenshot`.
+4. Atualizador assinado e crash reporting.
+5. Empacotamento Windows (MSIX) e Linux (Flatpak).
+6. **Disco:** o projeto está num SSD externo USB (`/Volumes/S_NAS`, APFS).
+   Compilar ali funciona bem; `env.sh` mantém toolchain e builds nesse volume.
