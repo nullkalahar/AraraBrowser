@@ -17,6 +17,8 @@
 //! ser oferecido ao usuário. A chave privada nunca fica no repositório; ver
 //! `arara-update-tool`.
 
+pub mod install;
+
 use std::cmp::Ordering;
 use std::fmt;
 use std::io::Read;

@@ -444,11 +444,13 @@ name = "arara-update"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
+ "flate2",
  "getrandom 0.3.4",
  "hex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tar",
  "tempfile",
  "ureq",
 ]

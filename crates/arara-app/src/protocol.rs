@@ -268,6 +268,8 @@ impl AraraProtocol {
         s.shield_family = checked("shield_family");
         s.devtools_enabled = checked("devtools");
         s.crash_upload = checked("crash_upload");
+        s.auto_install_updates = checked("auto_update");
+        crate::updates::set_install_on_exit(s.auto_install_updates);
         let domains = |k: &str| -> Vec<String> {
             let mut v: Vec<String> = query(url, k)
                 .unwrap_or_default()
@@ -333,6 +335,9 @@ impl AraraProtocol {
 <label class="block">Sempre bloquear (um domínio por linha)<textarea name="shield_deny" rows="4">{}</textarea></label></section>
 <section><h2>Ao iniciar</h2>
 <label><input type="checkbox" name="restore" {}> Reabrir as abas da sessão anterior</label></section>
+<section><h2>Atualizações</h2>
+<label><input type="checkbox" name="auto_update" {}> Instalar atualizações automaticamente ao fechar o Arara</label>
+<p class="hint">Só pacotes com assinatura e SHA-256 verificados. Veja <a href="arara://about/">arara://about</a>.</p></section>
 <section><h2>Desenvolvedor</h2>
 <label><input type="checkbox" name="devtools" {}> Ativar ferramentas de desenvolvedor (vale ao reiniciar)</label>
 <p class="hint">Escuta só em 127.0.0.1 e aceita conexão apenas depois de F12. Veja <a href="arara://devtools/">arara://devtools</a>.</p></section>
@@ -358,6 +363,7 @@ impl AraraProtocol {
             escape(&s.shield_allow.join("\n")),
             escape(&s.shield_deny.join("\n")),
             check(s.restore_session),
+            check(s.auto_install_updates),
             check(s.devtools_enabled),
         );
         page("Configurações", &body)
@@ -855,6 +861,10 @@ impl AraraProtocol {
             UpdateStatus::Checking => "Verificando…".to_owned(),
             UpdateStatus::UpToDate => "O Arara está atualizado".to_owned(),
             UpdateStatus::Failed(e) => format!("Falha na verificação: {}", escape(&e)),
+            UpdateStatus::Ready(u) if crate::updates::installs_on_exit(&u) => format!(
+                "Versão {} pronta (assinatura e SHA-256 verificados). Ela será instalada quando você fechar o Arara.",
+                escape(&u.version)
+            ),
             UpdateStatus::Ready(u) => format!(
                 r#"Versão {} pronta (assinatura e SHA-256 verificados). <form action="arara://about/install">
 <input type="hidden" name="t" value="{}"><button type="submit">Instalar</button></form>"#,

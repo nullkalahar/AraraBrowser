@@ -18,3 +18,4 @@ Um ADR aceito não é editado: se a decisão mudar, escreva outro que o substitu
 | [0011](0011-downloads.md) | Downloads feitos pelo navegador | Aceito |
 | [0012](0012-compatibilidade-tranco-e-wpt.md) | Compatibilidade: Tranco top 1.000 e WPT | Aceito |
 | [0013](0013-relatorios-e-servidor-de-lancamentos.md) | Envio de relatórios e servidor de lançamentos | Aceito |
+| [0014](0014-instalacao-silenciosa.md) | Instalação silenciosa das atualizações | Aceito |

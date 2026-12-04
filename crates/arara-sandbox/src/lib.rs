@@ -102,6 +102,18 @@ pub fn macos_stage2_profile(exe_dir: &std::path::Path) -> String {
 }
 
 /// Aplica a sandbox ao processo atual. É irreversível.
+/// Caminho do socket de IPC do processo de conteúdo (Linux: o token do
+/// Servo é esse caminho). A sandbox de arquivos mantém a pasta dele visível.
+static IPC_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Como `enter_content_sandbox`, informando o token de IPC do Servo.
+pub fn enter_content_sandbox_with_ipc(token: &str) -> Result<(), SandboxError> {
+    if cfg!(target_os = "linux") && token.starts_with('/') {
+        let _ = IPC_PATH.set(std::path::PathBuf::from(token));
+    }
+    enter_content_sandbox()
+}
+
 pub fn enter_content_sandbox() -> Result<(), SandboxError> {
     if std::env::var_os("ARARA_SANDBOX_STAGE").is_some_and(|v| v == "1") {
         return imp::enter(MACOS_CONTENT_PROFILE);
@@ -272,20 +284,224 @@ mod imp {
         filter.try_into().map_err(err)
     }
 
-    /// Estágio 2: namespaces de usuário e de rede novos. O processo fica sem
-    /// nenhuma interface de rede (nem loopback) e sem privilégios sobre o
-    /// sistema. Exige processo com uma única thread e user namespaces sem
-    /// privilégio habilitados no kernel; se não der, segue só com o seccomp.
+    /// Estágio 2: namespaces de usuário, de rede e de montagem novos.
+    /// - rede: nenhuma interface (nem loopback);
+    /// - arquivos: a raiz vira um tmpfs com só o necessário, em somente
+    ///   leitura (`/usr`, bibliotecas, fontes, fuso horário, a pasta do
+    ///   executável, `/proc`, `/dev/null` e afins) mais a pasta do socket de
+    ///   IPC. A pasta pessoal e o resto do disco deixam de existir para o
+    ///   processo. `ARARA_SANDBOX_FS=0` desliga só esta parte.
+    ///
+    /// Exige processo com uma única thread e user namespaces sem privilégio
+    /// habilitados no kernel; se não der, segue só com o seccomp.
     fn enter_namespaces() -> bool {
+        // SAFETY: chamadas sem ponteiros.
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let fs = std::env::var_os("ARARA_SANDBOX_FS").is_none_or(|v| v != "0");
+        let flags = libc::CLONE_NEWUSER | libc::CLONE_NEWNET | if fs { libc::CLONE_NEWNS } else { 0 };
         // SAFETY: `unshare` só altera os namespaces deste processo; sem ponteiros.
-        let rc = unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET) };
+        let rc = unsafe { libc::unshare(flags) };
         if rc != 0 {
             eprintln!(
                 "Arara: aviso: namespaces indisponíveis ({}); seguindo só com seccomp",
                 std::io::Error::last_os_error()
             );
+            return false;
         }
-        rc == 0
+        if fs && let Err(e) = fs::isolate(uid, gid) {
+            eprintln!("Arara: aviso: isolamento de arquivos indisponível ({e}); seguindo sem ele");
+        }
+        true
+    }
+
+    mod fs {
+        use std::ffi::CString;
+        use std::io;
+        use std::os::unix::ffi::OsStrExt;
+        use std::path::{Path, PathBuf};
+
+        /// Pastas de sistema visíveis (somente leitura), se existirem.
+        const RO_DIRS: &[&str] = &[
+            "/usr",
+            "/lib",
+            "/lib64",
+            "/lib32",
+            "/libx32",
+            "/etc/fonts",
+            "/var/cache/fontconfig",
+            "/opt",
+        ];
+        /// Arquivos de sistema visíveis (somente leitura).
+        const RO_FILES: &[&str] = &["/etc/ld.so.cache", "/etc/localtime"];
+        /// Dispositivos sem estado.
+        const DEVICES: &[&str] = &["/dev/null", "/dev/zero", "/dev/random", "/dev/urandom"];
+
+        fn cpath(p: &Path) -> io::Result<CString> {
+            CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other)
+        }
+
+        fn check(rc: libc::c_int, what: &str, p: &Path) -> io::Result<()> {
+            if rc == 0 {
+                Ok(())
+            } else {
+                let e = io::Error::last_os_error();
+                Err(io::Error::new(e.kind(), format!("{what} {}: {e}", p.display())))
+            }
+        }
+
+        fn mount(
+            src: Option<&Path>,
+            dst: &Path,
+            fstype: Option<&str>,
+            flags: libc::c_ulong,
+            data: Option<&str>,
+        ) -> io::Result<()> {
+            let src_c = src.map(cpath).transpose()?;
+            let dst_c = cpath(dst)?;
+            let fstype_c = fstype.map(CString::new).transpose().map_err(io::Error::other)?;
+            let data_c = data.map(CString::new).transpose().map_err(io::Error::other)?;
+            let ptr = |c: &Option<CString>| c.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+            // SAFETY: todos os ponteiros vêm de CStrings vivas até o fim da chamada (ou são nulos).
+            let rc = unsafe {
+                libc::mount(
+                    ptr(&src_c),
+                    dst_c.as_ptr(),
+                    ptr(&fstype_c),
+                    flags,
+                    ptr(&data_c).cast(),
+                )
+            };
+            check(rc, "mount", dst)
+        }
+
+        /// Ponto de montagem em `root` para `p` (pasta ou arquivo vazio).
+        fn target(root: &Path, p: &Path, dir: bool) -> io::Result<PathBuf> {
+            let t = root.join(p.strip_prefix("/").unwrap_or(p));
+            if dir {
+                std::fs::create_dir_all(&t)?;
+            } else {
+                if let Some(parent) = t.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::File::create(&t)?;
+            }
+            Ok(t)
+        }
+
+        /// Bind em `dst`; com `ro`, remonta em somente leitura preservando as
+        /// flags travadas da montagem original (exigência do user namespace).
+        fn bind(src: &Path, dst: &Path, ro: bool) -> io::Result<()> {
+            mount(Some(src), dst, None, libc::MS_BIND | libc::MS_REC, None)?;
+            if !ro {
+                return Ok(());
+            }
+            let c = cpath(dst)?;
+            // SAFETY: `st` é preenchida por `statvfs`; `c` vive até o fim da chamada.
+            let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+            check(unsafe { libc::statvfs(c.as_ptr(), &mut st) }, "statvfs", dst)?;
+            let mut flags = libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY;
+            for (st_flag, ms_flag) in [
+                (libc::ST_NOSUID, libc::MS_NOSUID),
+                (libc::ST_NODEV, libc::MS_NODEV),
+                (libc::ST_NOEXEC, libc::MS_NOEXEC),
+                (libc::ST_NOATIME, libc::MS_NOATIME),
+                (libc::ST_NODIRATIME, libc::MS_NODIRATIME),
+                (libc::ST_RELATIME, libc::MS_RELATIME),
+            ] {
+                if st.f_flag & st_flag != 0 {
+                    flags |= ms_flag;
+                }
+            }
+            mount(None, dst, None, flags, None)
+        }
+
+        pub fn isolate(uid: libc::uid_t, gid: libc::gid_t) -> io::Result<()> {
+            // Mantém a identidade (necessário para criar arquivos no tmpfs).
+            match std::fs::write("/proc/self/setgroups", "deny") {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {},
+            }
+            std::fs::write("/proc/self/uid_map", format!("{uid} {uid} 1"))?;
+            std::fs::write("/proc/self/gid_map", format!("{gid} {gid} 1"))?;
+            // Nada do que montarmos aqui vaza para o sistema.
+            mount(None, Path::new("/"), None, libc::MS_REC | libc::MS_PRIVATE, None)?;
+
+            // A pasta do socket de IPC costuma ficar em /tmp, que vamos cobrir:
+            // guarda um descritor dela antes.
+            let ipc_dir = super::super::IPC_PATH
+                .get()
+                .and_then(|p| p.parent())
+                .map(Path::to_path_buf);
+            let ipc_fd = match &ipc_dir {
+                Some(d) => {
+                    let c = cpath(d)?;
+                    // SAFETY: `c` vive até o fim da chamada.
+                    let fd =
+                        unsafe { libc::open(c.as_ptr(), libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+                    if fd < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Some(fd)
+                },
+                None => None,
+            };
+            let exe_dir = std::env::current_exe()?
+                .parent()
+                .map(Path::to_path_buf)
+                .ok_or_else(|| io::Error::other("pasta do executável desconhecida"))?;
+
+            let base = Path::new("/tmp");
+            mount(
+                Some(Path::new("tmpfs")),
+                base,
+                Some("tmpfs"),
+                libc::MS_NOSUID | libc::MS_NODEV,
+                Some("mode=0700,size=1m"),
+            )?;
+            let root = base.join("raiz");
+            std::fs::create_dir(&root)?;
+
+            for d in RO_DIRS.iter().map(Path::new).filter(|d| d.is_dir()) {
+                bind(d, &target(&root, d, true)?, true)?;
+            }
+            for f in RO_FILES.iter().map(Path::new).filter(|f| f.is_file()) {
+                bind(f, &target(&root, f, false)?, true)?;
+            }
+            for d in DEVICES.iter().map(Path::new).filter(|d| d.exists()) {
+                bind(d, &target(&root, d, false)?, false)?;
+            }
+            bind(
+                Path::new("/proc"),
+                &target(&root, Path::new("/proc"), true)?,
+                true,
+            )?;
+            if !exe_dir.starts_with("/usr") && !exe_dir.starts_with("/opt") {
+                bind(&exe_dir, &target(&root, &exe_dir, true)?, true)?;
+            }
+            if let (Some(dir), Some(fd)) = (&ipc_dir, ipc_fd) {
+                let src = PathBuf::from(format!("/proc/self/fd/{fd}"));
+                bind(&src, &target(&root, dir, true)?, false)?;
+                // SAFETY: fecha o descritor que abrimos acima.
+                unsafe { libc::close(fd) };
+            }
+            std::fs::create_dir_all(root.join("tmp"))?;
+
+            // Troca a raiz e solta a antiga.
+            let root_c = cpath(&root)?;
+            let dot = c".";
+            // SAFETY: ponteiros de CStr válidos; chamadas só afetam este processo.
+            unsafe {
+                check(libc::chdir(root_c.as_ptr()), "chdir", &root)?;
+                check(
+                    libc::syscall(libc::SYS_pivot_root, dot.as_ptr(), dot.as_ptr()) as libc::c_int,
+                    "pivot_root",
+                    &root,
+                )?;
+                check(libc::umount2(dot.as_ptr(), libc::MNT_DETACH), "umount", &root)?;
+                check(libc::chdir(c"/".as_ptr()), "chdir", Path::new("/"))?;
+            }
+            Ok(())
+        }
     }
 
     pub fn enter(_profile: &str) -> Result<(), SandboxError> {

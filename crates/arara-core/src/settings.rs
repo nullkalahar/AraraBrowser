@@ -39,6 +39,8 @@ pub struct Settings {
     pub download_dir: Option<String>,
     /// Enviar relatórios de travamento (consentimento explícito; padrão: não).
     pub crash_upload: bool,
+    /// Instalar atualizações verificadas ao fechar o navegador.
+    pub auto_install_updates: bool,
 }
 
 impl Default for Settings {
@@ -59,6 +61,7 @@ impl Default for Settings {
             devtools_enabled: false,
             download_dir: None,
             crash_upload: false,
+            auto_install_updates: true,
         }
     }
 }

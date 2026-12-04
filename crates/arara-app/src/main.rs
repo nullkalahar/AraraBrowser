@@ -173,6 +173,7 @@ impl App {
         // Configurações.
         let settings_path = (!args.private).then(|| profile.settings_file());
         let settings = settings_path.as_deref().map(Settings::load).unwrap_or_default();
+        updates::set_install_on_exit(settings.auto_install_updates);
 
         // Proteção.
         let lists_dir = profile.dir.join("filter-lists");
@@ -465,10 +466,18 @@ fn main() {
     // Processos de conteúdo (renderers) são este mesmo binário relançado pelo Servo.
     let mut raw = std::env::args().skip(1);
     if let Some(first) = raw.next() {
+        if first == "--version" {
+            println!("arara {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        if first == "--apply-update" {
+            let rest: Vec<String> = raw.collect();
+            std::process::exit(updates::run_installer(&rest));
+        }
         if first == "--content-process" {
             let token = raw.next().expect("token do processo de conteúdo ausente");
             // Antes de executar qualquer conteúdo da web: entra na sandbox.
-            match arara_sandbox::enter_content_sandbox() {
+            match arara_sandbox::enter_content_sandbox_with_ipc(&token) {
                 Ok(()) => {},
                 Err(arara_sandbox::SandboxError::Unsupported) => {
                     eprintln!("Arara: aviso: processo de conteúdo sem sandbox nesta plataforma");
@@ -514,6 +523,10 @@ fn main() {
                 );
             }
         }
+    }
+    // Atualização pronta: instala depois que este processo terminar.
+    if !private && result.is_ok() {
+        updates::install_on_exit();
     }
     if let Err(e) = result {
         eprintln!("Arara: erro no loop de eventos: {e}");

@@ -57,5 +57,9 @@ codesign --verify --strict "$APP"
 
 hdiutil create -quiet -volname "Arara" -srcfolder "$APP" -ov -format UDZO "$OUT/Arara.dmg"
 rm -rf "$OUT/icon.iconset"
+# Pacote da atualização silenciosa (uma pasta no topo, sem metadados ._ do macOS).
+UPDATE="$OUT/Arara-${VERSION}-macos-$(uname -m | sed 's/arm64/aarch64/').app.tar.gz"
+COPYFILE_DISABLE=1 tar -C "$OUT" --no-xattrs -czf "$UPDATE" Arara.app
 echo "Pacote: $APP"
+echo "Atualização: $UPDATE"
 echo "Imagem: $OUT/Arara.dmg ($(du -h "$OUT/Arara.dmg" | cut -f1))"

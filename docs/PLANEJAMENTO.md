@@ -300,8 +300,8 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 | Bloqueador + listas EasyList/EasyPrivacy atualizadas | ✅ |
 | AraraShield: anúncios, rastreadores, apostas, adulto, listas do usuário, SafeSearch | ✅ (ADR 0008; E2E `tests/e2e/ararashield.arara`) |
 | Multiprocesso com isolamento por site (eTLD+1, iframes fora do processo) | ✅ verificado no E2E (`tests/e2e/run.sh`) |
-| Sandbox por SO | 🟡 macOS estágio 2 (Seatbelt `deny default`, sem acesso à pasta pessoal nem a serviços do sistema), Linux estágio 2 (user+net namespaces quando o kernel permite, mais seccomp-bpf), Windows estágio 1 (job object sem processos filhos + mitigações); renderers encerram se o navegador morrer (ADR 0007 e 0010). Falta AppContainer no Windows (patch no Servo) e namespace de montagem no Linux |
-| Atualizador assinado | 🟡 manifesto Ed25519 + SHA-256 + anti-downgrade/expiração, ferramenta de lançamento (ADR 0009); servidor `arara-collector` serve `/updates/` (ADR 0013). Falta implantar o servidor, a chave de produção offline e a instalação silenciosa |
+| Sandbox por SO | 🟡 macOS estágio 2 (Seatbelt `deny default`, sem acesso à pasta pessoal nem a serviços do sistema), Linux estágio 2 (user+net namespaces quando o kernel permite, mais seccomp-bpf), Windows estágio 1 (job object sem processos filhos + mitigações); renderers encerram se o navegador morrer (ADR 0007 e 0010). No Linux, também namespace de montagem com raiz mínima somente leitura (sem pasta pessoal; verificado só no CI). Falta AppContainer no Windows (patch no Servo) |
+| Atualizador assinado | 🟡 manifesto Ed25519 + SHA-256 + anti-downgrade/expiração, ferramenta de lançamento (ADR 0009); servidor `arara-collector` serve `/updates/` (ADR 0013). Instalação silenciosa ao fechar, com verificação de `--version` e reversão (ADR 0014, testada com o `.app` real). Falta implantar o servidor e gerar a chave de produção offline |
 | Crash reporting | 🟡 relatórios locais em `<perfil>/crashes`, página `arara://crashes`; envio com consentimento (desligado por padrão, caminhos pessoais viram `~`, cada relatório enviado uma vez) ao `arara-collector` (`POST /v1/crash`, limite de taxa, IP não gravado), verificado de ponta a ponta (ADR 0013). Falta minidumps nativos e o endereço de produção |
 | Empacotamento macOS (.app/.dmg, ícone, assinatura ad-hoc) | ✅ script; notarização exige conta Apple Developer |
 | Empacotamento Windows/Linux | 🟡 Linux .tar.gz + .deb (`tools/package-linux.sh`), Windows .zip (`tools/package-windows.ps1`), gerados no CI; falta MSIX/Flatpak e assinatura |
@@ -343,10 +343,10 @@ via `[patch.crates-io]` (ADR 0001).
 
 ## 12. Próximos passos
 
-1. Sandbox: AppContainer no Windows (exige patch no Servo para criar o processo de conteúdo) e namespace de montagem no Linux.
+1. Sandbox: AppContainer no Windows (exige patch no Servo para criar o processo de conteúdo); rodar o novo isolamento de arquivos do Linux numa máquina real além do CI.
 2. Downloads: detectar por `Content-Disposition` exige expor os cabeçalhos da resposta no Servo (patch).
 3. Compatibilidade: triar os 118 sites em branco e os 9 que esgotam o tempo no Tranco (erros de JS no painel) e corrigir no Servo via `patches/`.
-4. Implantar o `arara-collector` atrás de TLS, gerar a chave de produção offline e fazer a instalação silenciosa das atualizações.
+4. Implantar o `arara-collector` atrás de TLS e gerar a chave de produção offline.
 5. Empacotamento: MSIX assinado (Windows) e Flatpak (Linux).
 6. **Disco:** o projeto está num SSD externo USB (`/Volumes/S_NAS`, APFS).
    Compilar ali funciona bem; `env.sh` mantém toolchain e builds nesse volume.

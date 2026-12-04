@@ -27,6 +27,24 @@ desligada. Quando o kernel proíbe user namespaces sem privilégio (Ubuntu 24.04
 com AppArmor, por exemplo), o processo registra um aviso e segue com o seccomp
 do estágio 1. Por isso a sandbox entra antes de qualquer thread ser criada.
 
+Com os namespaces disponíveis, entra também um **namespace de montagem**
+(`CLONE_NEWNS`):
+- mapeia o próprio uid/gid e torna `/` privado;
+- monta um tmpfs em `/tmp` e cria ali uma raiz com, em somente leitura,
+  `/usr`, `/lib*`, `/opt`, `/etc/fonts`, o cache do fontconfig,
+  `/etc/ld.so.cache`, `/etc/localtime`, `/proc` e a pasta do executável.
+  Ficam graváveis só `/dev/null`, `/dev/zero`, `/dev/random`, `/dev/urandom`
+  e a pasta do socket de IPC. O token do processo de conteúdo é o caminho
+  desse socket, e um descritor `O_PATH` da pasta é aberto antes de `/tmp`
+  ser coberto;
+- faz `pivot_root` e desmonta a raiz antiga.
+
+A pasta pessoal, `/etc` (menos o necessário), `/home`, `/var` e demais
+volumes deixam de existir para o processo. A memória compartilhada do IPC usa
+`memfd_create`, que não depende de arquivos. Se algum passo falhar, o
+processo registra um aviso e segue com rede isolada e seccomp.
+`ARARA_SANDBOX_FS=0` desliga só esta parte, para diagnóstico.
+
 **Windows (estágio 1):** o Servo cria o processo de conteúdo com um
 `Command` comum. AppContainer e token restrito precisam ser definidos na
 criação, então exigem um patch no Servo (ADR 0001). Até lá, o processo se
@@ -49,9 +67,11 @@ Antes, matar o navegador deixava renderers rodando indefinidamente.
   e leitura na pasta do executável funcionando; no macOS, leitura fora das
   pastas liberadas bloqueada.
 - `tests/namespaces.rs` (sem harness, thread única): no Linux com user
-  namespaces liberados, só existe a loopback depois da sandbox. O CI libera
-  user namespaces no Ubuntu para exercitar esse caminho. Não houve teste
-  num Linux local.
+  namespaces liberados, só existe a loopback depois da sandbox. O projeto e
+  `/etc/passwd` ficam invisíveis, `/usr/lib` continua legível e
+  `/dev/urandom` funciona. O CI libera user namespaces no Ubuntu para
+  exercitar esse caminho. Não houve teste num Linux local: o código passa no
+  clippy para x86_64 e aarch64, mas só roda no CI.
 - macOS: UOL e G1 carregam com o estágio 2; o painel ficou em 27/30, sem regressão (as mesmas falhas de motor: GitHub, OLX, Twitch).
 - Encerrar o navegador com `kill -9` derruba os processos de conteúdo em até 0,5 s.
 
@@ -59,5 +79,5 @@ Antes, matar o navegador deixava renderers rodando indefinidamente.
 - Windows: AppContainer + token restrito via patch no Servo. O estágio 1 é
   verificado só no CI (`content_sandbox_blocks_child_processes`); aqui ele
   apenas compila para `x86_64-pc-windows-msvc`.
-- Linux: namespace de montagem com raiz mínima (exige mapear os caminhos que
-  o IPC do Servo usa) e falha fechada quando houver user namespaces.
+- Linux: falha fechada quando houver user namespaces (hoje, uma falha no
+  isolamento de arquivos só gera aviso) e um namespace de PID.
