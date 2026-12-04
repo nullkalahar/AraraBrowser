@@ -304,7 +304,7 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 | Atualizador assinado | 🟡 manifesto Ed25519 + SHA-256 + anti-downgrade/expiração, ferramenta de lançamento (ADR 0009); servidor `arara-collector` serve `/updates/` (ADR 0013). Instalação silenciosa ao fechar, com verificação de `--version` e reversão (ADR 0014, testada com o `.app` real). Falta implantar o servidor e gerar a chave de produção offline |
 | Crash reporting | 🟡 relatórios locais em `<perfil>/crashes`, página `arara://crashes`; envio com consentimento (desligado por padrão, caminhos pessoais viram `~`, cada relatório enviado uma vez) ao `arara-collector` (`POST /v1/crash`, limite de taxa, IP não gravado), verificado de ponta a ponta (ADR 0013). Falta minidumps nativos e o endereço de produção |
 | Empacotamento macOS (.app/.dmg, ícone, assinatura ad-hoc) | ✅ script; notarização exige conta Apple Developer |
-| Empacotamento Windows/Linux | 🟡 Linux .tar.gz + .deb (`tools/package-linux.sh`), Windows .zip (`tools/package-windows.ps1`), gerados no CI; falta MSIX/Flatpak e assinatura |
+| Empacotamento Windows/Linux | 🟡 Linux .tar.gz + .deb (`tools/package-linux.sh`), Windows .zip (`tools/package-windows.ps1`), MSIX assinado (Authenticode; `tools/package-msix.ps1`, certificado de teste no CI até existir o de produção) e Flatpak (`packaging/flatpak`, assinatura GPG opcional), gerados no CI. Os pacotes do sistema (.deb, MSIX, Flatpak) não usam o atualizador interno. Falta o certificado de produção e publicar no Flathub/Store |
 
 ### Fases 2–5
 | Item | Estado |
@@ -347,6 +347,6 @@ via `[patch.crates-io]` (ADR 0001).
 2. Downloads: detectar por `Content-Disposition` exige expor os cabeçalhos da resposta no Servo (patch).
 3. Compatibilidade: triar os 118 sites em branco e os 9 que esgotam o tempo no Tranco (erros de JS no painel) e corrigir no Servo via `patches/`.
 4. Implantar o `arara-collector` atrás de TLS e gerar a chave de produção offline.
-5. Empacotamento: MSIX assinado (Windows) e Flatpak (Linux).
+5. Empacotamento: certificado Authenticode de produção, chave GPG do repositório Flatpak, publicação no Flathub e na Microsoft Store.
 6. **Disco:** o projeto está num SSD externo USB (`/Volumes/S_NAS`, APFS).
    Compilar ali funciona bem; `env.sh` mantém toolchain e builds nesse volume.

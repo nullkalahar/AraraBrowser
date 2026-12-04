@@ -18,7 +18,10 @@ o Chrome se atualizam sozinhos, sem pedir nada.
 - **Quando:** ao fechar o navegador, se houver atualização verificada e a
   configuração "Instalar atualizações automaticamente" estiver ligada (padrão).
   `arara://about` avisa que a versão será instalada ao fechar. Binários de
-  desenvolvimento (fora de um `.app` ou de `bin/`) nunca se atualizam.
+  desenvolvimento (fora de um `.app` ou de `bin/`) nunca se atualizam. No
+  Linux e no Windows só a instalação portátil, que traz a marca
+  `.arara-portatil`, se atualiza sozinha; `.deb` (em `/usr`), Flatpak e MSIX
+  ficam com o gerenciador de pacotes do sistema.
 - **Como** (`arara_update::install`, modo `--apply-update` do executável):
   1. o navegador copia o próprio executável para `<perfil>/updates/` e o
      inicia em outro grupo de processos;
@@ -53,5 +56,3 @@ o Chrome se atualizam sozinhos, sem pedir nada.
 ## Falta
 - Com Developer ID e notarização, conferir a assinatura do `.app` novo
   (`codesign --verify` / `SecStaticCodeCheckValidity`) antes da troca.
-- Instalações em pastas do sistema sem permissão de escrita (ex.: `.deb` em
-  `/usr`) seguem com o gerenciador de pacotes do sistema.

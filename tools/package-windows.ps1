@@ -15,6 +15,8 @@ Remove-Item -Recurse -Force $dir, "$dir.zip", "$dir.tar.gz" -ErrorAction Silentl
 New-Item -ItemType Directory -Force $dir | Out-Null
 Copy-Item target\release\arara.exe $dir
 Copy-Item README.md $dir
+# Marca de instalação portátil: só esta se atualiza sozinha (o MSIX não).
+New-Item -ItemType File (Join-Path $dir ".arara-portatil") | Out-Null
 python tools/make_icon.py (Join-Path $dir "arara.png") 256
 Compress-Archive -Path "$dir\*" -DestinationPath "$dir.zip"
 # Pacote da atualização silenciosa (tar.exe vem no Windows 10 ou mais novo).

@@ -47,6 +47,8 @@ DESKTOP
 rm -rf "$OUT/$NAME" "$OUT/deb"
 mkdir -p "$OUT"
 stage "$OUT/$NAME"
+# Marca de instalação portátil: só esta se atualiza sozinha (o .deb não).
+touch "$OUT/$NAME/.arara-portatil"
 tar -C "$OUT" -czf "$OUT/$NAME.tar.gz" "$NAME"
 echo "Pacote: $OUT/$NAME.tar.gz ($(du -h "$OUT/$NAME.tar.gz" | cut -f1))"
 

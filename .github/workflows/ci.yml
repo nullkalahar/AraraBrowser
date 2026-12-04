@@ -53,6 +53,12 @@ jobs:
           sudo apt-get install -y libx11-dev libxkbcommon-dev libxcursor-dev libxrandr-dev \
             libxi-dev libegl1-mesa-dev libgl1-mesa-dri libfontconfig1-dev libfreetype6-dev \
             libharfbuzz-dev xvfb clang
+      # Libera user namespaces sem privilégio (Ubuntu 24.04 restringe por
+      # AppArmor) para os testes exercitarem a sandbox completa: rede e
+      # arquivos isolados nos processos de conteúdo.
+      - name: User namespaces (Linux)
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: cargo build -p arara-app --release
       - run: cargo test -p arara-app --release
       - name: Teste de fumaça com captura
@@ -74,6 +80,20 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./tools/package-windows.ps1 -SkipBuild
+      - name: MSIX assinado (Windows; certificado de teste sem os segredos)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          ARARA_SIGN_PFX_BASE64: ${{ secrets.ARARA_SIGN_PFX_BASE64 }}
+          ARARA_SIGN_PASSWORD: ${{ secrets.ARARA_SIGN_PASSWORD }}
+        run: ./tools/package-msix.ps1 -SkipBuild
+      - name: Flatpak (Linux)
+        if: runner.os == 'Linux'
+        env:
+          ARARA_FLATPAK_GPG_KEY: ${{ secrets.ARARA_FLATPAK_GPG_KEY }}
+        run: |
+          sudo apt-get install -y flatpak flatpak-builder
+          tools/package-flatpak.sh --skip-build
       - uses: actions/upload-artifact@v4
         with:
           name: pacotes-${{ runner.os }}
@@ -82,6 +102,9 @@ jobs:
             target/package/*.deb
             target/package/*.dmg
             target/package/*.zip
+            target/package/*.msix
+            target/package/*.cer
+            target/package/*.flatpak
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'

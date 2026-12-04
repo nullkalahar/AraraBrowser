@@ -1,0 +1,43 @@
+# Flatpak do Arara. Empacota o binário de lançamento já compilado
+# (target/release/arara); o build do Servo dentro do flatpak-builder exigiria
+# o SDK de Rust e rede durante a compilação.
+# Uso: tools/package-flatpak.sh
+id: br.arara.Browser
+runtime: org.freedesktop.Platform
+runtime-version: "24.08"
+sdk: org.freedesktop.Sdk
+command: arara
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --socket=pulseaudio
+  # Downloads vão para a pasta de downloads do usuário; nada mais da pasta pessoal.
+  - --filesystem=xdg-download
+  # Dentro do Flatpak a sandbox do próprio Flatpak (bubblewrap) isola os
+  # processos; user namespaces aninhados não existem e o Arara segue com o
+  # seccomp (ADR 0010). Atualizações vêm do repositório Flatpak, não do
+  # atualizador interno (sem a marca .arara-portatil).
+  - --talk-name=org.freedesktop.portal.Desktop
+modules:
+  - name: arara
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 arara /app/bin/arara
+      - install -Dm644 arara-256.png /app/share/icons/hicolor/256x256/apps/br.arara.Browser.png
+      - install -Dm644 arara-512.png /app/share/icons/hicolor/512x512/apps/br.arara.Browser.png
+      - install -Dm644 br.arara.Browser.desktop /app/share/applications/br.arara.Browser.desktop
+      - install -Dm644 br.arara.Browser.metainfo.xml /app/share/metainfo/br.arara.Browser.metainfo.xml
+    sources:
+      - type: file
+        path: ../../target/release/arara
+      - type: file
+        path: ../../target/flatpak/arara-256.png
+      - type: file
+        path: ../../target/flatpak/arara-512.png
+      - type: file
+        path: br.arara.Browser.desktop
+      - type: file
+        path: br.arara.Browser.metainfo.xml

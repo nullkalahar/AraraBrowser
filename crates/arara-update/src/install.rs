@@ -52,8 +52,17 @@ pub fn install_root(exe: &Path) -> Option<PathBuf> {
     if cfg!(all(unix, not(target_os = "macos"))) && exe.parent()?.file_name()? != "bin" {
         return None;
     }
+    // Linux e Windows: só a instalação portátil (pacote .tar.gz/.zip) tem a
+    // marca. `.deb` (em /usr), Flatpak e MSIX são atualizados pelo gerenciador
+    // de pacotes do sistema e nunca por aqui.
+    if !cfg!(target_os = "macos") && !root.join(PORTABLE_MARKER).is_file() {
+        return None;
+    }
     Some(root)
 }
+
+/// Arquivo na raiz de uma instalação portátil (Linux e Windows).
+pub const PORTABLE_MARKER: &str = ".arara-portatil";
 
 /// O pacote pode ser instalado sem o instalador do sistema?
 pub fn is_installable(package: &Path) -> bool {

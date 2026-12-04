@@ -100,13 +100,23 @@ fn swaps_install_and_rolls_back_on_failed_check() {
 
 #[test]
 fn finds_install_root_only_for_packaged_layout() {
-    let base = Path::new("/opt/x");
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
     let packaged = if cfg!(target_os = "macos") {
         base.join("Arara.app")
     } else {
         base.join("arara-1.0.0")
     };
-    assert_eq!(install_root(&packaged.join(exe_in_root())), Some(packaged));
+    let exe = packaged.join(exe_in_root());
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(&exe, b"").unwrap();
+    if !cfg!(target_os = "macos") {
+        // Sem a marca (ex.: .deb em /usr), nunca se atualiza sozinho.
+        assert_eq!(install_root(&exe), None);
+        fs::write(packaged.join(arara_update::install::PORTABLE_MARKER), b"").unwrap();
+    }
+    assert_eq!(install_root(&exe), Some(packaged));
+    assert_eq!(install_root(Path::new("/usr/bin/arara")), None);
     assert_eq!(install_root(Path::new("/src/target/release/arara")), None);
     assert!(is_installable(Path::new(
         "/u/Arara-1.0.0-macos-aarch64.app.tar.gz"
