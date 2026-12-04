@@ -1,0 +1,6 @@
+# Ferramentas de desenvolvedor: F12 abre arara://devtools e libera a conexão.
+wait 3
+command {"cmd":"toggle-dev-tools"}
+wait 2
+screenshot target/e2e/devtools.png
+quit

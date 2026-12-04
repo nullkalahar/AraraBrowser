@@ -48,6 +48,7 @@ pub struct AraraProtocol {
     settings_path: Option<std::path::PathBuf>,
     crashes: Option<arara_core::CrashStore>,
     updates: crate::updates::SharedStatus,
+    devtools: Arc<crate::devtools::DevtoolsState>,
 }
 
 impl AraraProtocol {
@@ -61,6 +62,7 @@ impl AraraProtocol {
         settings_path: Option<std::path::PathBuf>,
         crashes: Option<arara_core::CrashStore>,
         updates: crate::updates::SharedStatus,
+        devtools: Arc<crate::devtools::DevtoolsState>,
     ) -> Self {
         AraraProtocol {
             token,
@@ -72,6 +74,7 @@ impl AraraProtocol {
             settings_path,
             crashes,
             updates,
+            devtools,
         }
     }
 
@@ -157,6 +160,7 @@ impl AraraProtocol {
                 Reply::redirect_page("arara://crashes/")
             },
             ("bookmarks", _) => Reply::html(self.bookmarks_page()),
+            ("devtools", _) => Reply::html(self.devtools_page()),
             ("settings", "" | "/") if is_document => {
                 Reply::html(self.settings_page(query(url, "msg").as_deref()))
             },
@@ -233,6 +237,7 @@ impl AraraProtocol {
         s.shield_tracking = checked("shield_tracking");
         s.shield_gambling = checked("shield_gambling");
         s.shield_family = checked("shield_family");
+        s.devtools_enabled = checked("devtools");
         let domains = |k: &str| -> Vec<String> {
             let mut v: Vec<String> = query(url, k)
                 .unwrap_or_default()
@@ -296,6 +301,9 @@ impl AraraProtocol {
 <label class="block">Sempre bloquear (um domínio por linha)<textarea name="shield_deny" rows="4">{}</textarea></label></section>
 <section><h2>Ao iniciar</h2>
 <label><input type="checkbox" name="restore" {}> Reabrir as abas da sessão anterior</label></section>
+<section><h2>Desenvolvedor</h2>
+<label><input type="checkbox" name="devtools" {}> Ativar ferramentas de desenvolvedor (vale ao reiniciar)</label>
+<p class="hint">Escuta só em 127.0.0.1 e aceita conexão apenas depois de F12. Veja <a href="arara://devtools/">arara://devtools</a>.</p></section>
 <button type="submit">Salvar</button>
 </form>
 <form class="settings" action="arara://settings/clear">
@@ -317,8 +325,34 @@ impl AraraProtocol {
             escape(&s.shield_allow.join("\n")),
             escape(&s.shield_deny.join("\n")),
             check(s.restore_session),
+            check(s.devtools_enabled),
         );
         page("Configurações", &body)
+    }
+
+    fn devtools_page(&self) -> String {
+        let d = &self.devtools;
+        let content = match (d.enabled, d.port()) {
+            (false, _) => r#"<p>As ferramentas de desenvolvedor estão desligadas.</p>
+<p class="hint">Ative em <a href="arara://settings/">Configurações › Desenvolvedor</a> e reinicie o Arara,
+ou inicie com <code>--devtools</code>.</p>"#
+                .to_owned(),
+            (true, None) => r#"<p>O servidor está iniciando…</p>"#.to_owned(),
+            (true, Some(port)) => format!(
+                r#"<p>Servidor ativo em <code>127.0.0.1:{port}</code>.</p>
+<p>1. Abra o Firefox e vá em <code>about:debugging</code>.</p>
+<p>2. Em <b>Configurar</b>, adicione <code>localhost:{port}</code> e clique em <b>Conectar</b>.</p>
+<p>3. Escolha a aba que quer inspecionar.</p>
+<p class="hint">{}</p>"#,
+                if d.armed() {
+                    "Conexões liberadas por 2 minutos a partir de agora."
+                } else {
+                    "Conexões bloqueadas: pressione F12 (ou Cmd/Ctrl+Alt+I) para liberá-las por 2 minutos."
+                }
+            ),
+        };
+        let body = format!(r#"<main><h1>Ferramentas de desenvolvedor</h1>{content}</main>"#);
+        page("Ferramentas de desenvolvedor", &body)
     }
 
     fn crashes_page(&self) -> String {

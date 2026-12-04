@@ -81,6 +81,7 @@ pub struct Shared {
     pub blocked_total: Arc<AtomicU64>,
     /// `None` na janela privativa (nada vai para o disco).
     pub crashes: Option<arara_core::CrashStore>,
+    pub devtools: Arc<crate::devtools::DevtoolsState>,
 }
 
 // A ordem dos campos é a ordem de destruição e importa: primeiro as webviews,
@@ -124,6 +125,7 @@ pub struct Browser {
     settings: Arc<Mutex<Settings>>,
     settings_path: Option<std::path::PathBuf>,
     crashes: Option<arara_core::CrashStore>,
+    devtools: Arc<crate::devtools::DevtoolsState>,
     private: bool,
 
     modifiers: ModifiersState,
@@ -154,6 +156,7 @@ impl Browser {
             settings_path,
             blocked_total,
             crashes,
+            devtools,
         } = shared;
         let size = window.inner_size();
         let hidpi = window.scale_factor() as f32;
@@ -225,6 +228,7 @@ impl Browser {
             typed: HashSet::new(),
             content_delegate,
             crashes,
+            devtools,
             events,
             ui_messages,
             background,
@@ -612,7 +616,12 @@ impl Browser {
                 tracing::info!("downloads ainda não são suportados pelo Servo 0.8");
             },
             Command::Find => self.open_find(),
-            Command::Print | Command::ToggleDevTools => {
+            Command::ToggleDevTools => {
+                // Libera a conexão por alguns minutos e mostra como conectar.
+                self.devtools.arm();
+                self.open_tab(Url::parse("arara://devtools/").ok(), true);
+            },
+            Command::Print => {
                 tracing::info!("comando ainda não suportado pelo motor: {command:?}");
             },
             Command::Quit => self.quit_requested = true,

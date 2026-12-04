@@ -33,6 +33,8 @@ pub struct Settings {
     /// AraraShield: domínios sempre permitidos / sempre bloqueados.
     pub shield_allow: Vec<String>,
     pub shield_deny: Vec<String>,
+    /// Servidor de ferramentas de desenvolvedor (vale ao reiniciar).
+    pub devtools_enabled: bool,
 }
 
 impl Default for Settings {
@@ -50,6 +52,7 @@ impl Default for Settings {
             shield_family: false,
             shield_allow: Vec::new(),
             shield_deny: Vec::new(),
+            devtools_enabled: false,
         }
     }
 }

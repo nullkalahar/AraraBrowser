@@ -286,7 +286,7 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 | Testes unitários (núcleo + app) | ✅ | `cargo test --workspace` |
 | Testes de ponta a ponta com capturas | ✅ | `tests/e2e/`, `--script` |
 | ADRs iniciais | ✅ | `docs/adr/` |
-| Painel de compatibilidade (lista de sites, estado, tempo, capturas) | 🟡 30 sites; meta top-1.000 e WPT | `tools/compat.py`, `.github/workflows/nightly.yml` |
+| Painel de compatibilidade (lista de sites, estado, tempo, capturas) | 🟡 30 sites, 26/30 ok (dez/2026: GitHub, BB e OLX em branco, Twitch esgota o tempo); meta top-1.000 e WPT | `tools/compat.py`, `.github/workflows/nightly.yml` |
 | Bancada de desempenho com linha de base | ✅ | `tools/bench.py`, `tests/bench/` |
 | Negociações (Widevine, Safe Browsing, busca) | ⬜ | ação de negócio, fora do código |
 
@@ -307,9 +307,14 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 | Empacotamento Windows/Linux | 🟡 Linux .tar.gz + .deb (`tools/package-linux.sh`), Windows .zip (`tools/package-windows.ps1`), gerados no CI; falta MSIX/Flatpak e assinatura |
 
 ### Fases 2–5
-Não iniciadas. Itens com dependência direta do motor (downloads, localizar na
-página, DevTools, WebRTC, DRM, mídia) exigem trabalho no Servo; o caminho é
-contribuir upstream ou manter patches via `[patch.crates-io]` (ADR 0001).
+| Item | Estado |
+|---|---|
+| Localizar na página (Cmd/Ctrl+F) | ✅ via script na página (`ui/find.js`); busca nativa no motor seria melhor |
+| DevTools | 🟡 servidor remoto do Servo (protocolo do Firefox, `about:debugging` → `localhost:6080`), desligado por padrão, só em 127.0.0.1 e aceitando conexão apenas 2 min após F12; falta inspetor embutido e WebDriver BiDi |
+
+O restante não foi iniciado. Downloads, WebRTC, DRM e mídia dependem do motor
+e exigem trabalho no Servo; o caminho é contribuir upstream ou manter patches
+via `[patch.crates-io]` (ADR 0001).
 
 ### Observações do trabalho até aqui
 - Servo 0.8 renderiza bem sites reais testados (example.com, UOL).
@@ -321,8 +326,11 @@ contribuir upstream ou manter patches via `[patch.crates-io]` (ADR 0001).
 - O .app assinado com runtime endurecido precisa da permissão `allow-jit`
   (`tools/macos-entitlements.plist`); sem ela o JIT do SpiderMonkey falha em
   todo processo de conteúdo e as páginas ficam em branco.
-- O panic do `surfman` ao sair depois de usar WebGL vinha da ordem de destruição
-  do `Browser` (contextos GL antes do Servo); corrigido reordenando os campos.
+- O panic do `surfman` ao sair depois de usar WebGL vinha em parte da ordem de
+  destruição do `Browser` (contextos GL antes do Servo). Reordenar os campos
+  resolveu na página de WebGL local, mas ele ainda ocorre ao fechar em sites
+  reais com multiprocesso (erro de recepção na thread de WebGL do Servo). Esses
+  relatórios são marcados como "ao fechar" e não contam como travamento de página.
 - User-Agent: o Servo 0.8 envia um UA de Firefox, que os sites com detecção de
   navegador tratam bem. Intervenções por site (UA de Chrome só onde necessário)
   exigem API de UA por webview, que o Servo 0.8 não tem.

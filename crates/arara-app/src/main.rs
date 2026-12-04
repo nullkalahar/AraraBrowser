@@ -5,6 +5,7 @@
 mod automation;
 mod browser;
 mod delegate;
+mod devtools;
 mod keys;
 mod popup;
 mod protocol;
@@ -46,6 +47,8 @@ struct Args {
     screenshot_delay: u64,
     /// Roteiro de automação (testes de ponta a ponta).
     script: Option<PathBuf>,
+    /// Liga o servidor de ferramentas de desenvolvedor nesta execução.
+    devtools: bool,
     urls: Vec<String>,
 }
 
@@ -55,6 +58,7 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Args {
     while let Some(arg) = raw.next() {
         match arg.as_str() {
             "--private" => args.private = true,
+            "--devtools" => args.devtools = true,
             "--no-restore" => args.no_restore = true,
             "--single-process" => args.single_process = true,
             "--profile" => args.profile = raw.next(),
@@ -179,6 +183,7 @@ impl App {
         let shield = Rc::new(RefCell::new(shield));
         let engines = SearchEngine::defaults();
         let restore_session = !args.no_restore && settings.restore_session;
+        let devtools = devtools::DevtoolsState::new(args.devtools || settings.devtools_enabled);
         let settings = Arc::new(Mutex::new(settings));
         let blocked_total = Arc::new(AtomicU64::new(0));
 
@@ -238,6 +243,7 @@ impl App {
                     settings_path.clone(),
                     crashes.clone(),
                     update_status.clone(),
+                    devtools.clone(),
                 ),
             )
             .map_err(|e| format!("{e:?}"))?;
@@ -261,11 +267,20 @@ impl App {
         opts.multiprocess = !args.single_process;
         opts.config_dir = Some(profile.engine_data_dir());
         opts.temporary_storage = args.private;
+        let mut prefs = servo::Preferences::default();
+        if devtools.enabled {
+            prefs.devtools_server_enabled = true;
+            prefs.devtools_server_listen_address = devtools::LISTEN_ADDRESS.into();
+        }
         let servo = ServoBuilder::default()
             .opts(opts)
+            .preferences(prefs)
             .protocol_registry(registry)
             .event_loop_waker(Box::new(Waker(proxy.clone())))
             .build();
+        servo.set_delegate(Rc::new(devtools::AraraServoDelegate {
+            devtools: devtools.clone(),
+        }));
 
         let initial_urls = args
             .urls
@@ -322,6 +337,7 @@ impl App {
             settings_path,
             blocked_total,
             crashes,
+            devtools,
         };
         Ok(Browser::new(
             window, servo, window_ctx, config, shared, ui_rx, bg_rx,
