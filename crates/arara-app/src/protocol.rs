@@ -46,6 +46,7 @@ pub struct AraraProtocol {
     blocked_total: std::sync::Arc<std::sync::atomic::AtomicU64>,
     settings: Arc<Mutex<Settings>>,
     settings_path: Option<std::path::PathBuf>,
+    crashes: Option<arara_core::CrashStore>,
 }
 
 impl AraraProtocol {
@@ -57,6 +58,7 @@ impl AraraProtocol {
         blocked_total: std::sync::Arc<std::sync::atomic::AtomicU64>,
         settings: Arc<Mutex<Settings>>,
         settings_path: Option<std::path::PathBuf>,
+        crashes: Option<arara_core::CrashStore>,
     ) -> Self {
         AraraProtocol {
             token,
@@ -66,6 +68,7 @@ impl AraraProtocol {
             blocked_total,
             settings,
             settings_path,
+            crashes,
         }
     }
 
@@ -128,6 +131,16 @@ impl AraraProtocol {
                 Reply::html(self.history_page(q.as_deref()))
             },
             ("about", _) => Reply::html(about_page()),
+            ("crashes", "" | "/") if is_document => Reply::html(self.crashes_page()),
+            ("crashes", "/clear") => {
+                if !self.authorized(url) {
+                    return Reply::forbidden();
+                }
+                if let Some(store) = &self.crashes {
+                    store.clear();
+                }
+                Reply::redirect_page("arara://crashes/")
+            },
             ("bookmarks", _) => Reply::html(self.bookmarks_page()),
             ("settings", "" | "/") if is_document => {
                 Reply::html(self.settings_page(query(url, "msg").as_deref()))
@@ -291,6 +304,43 @@ impl AraraProtocol {
             check(s.restore_session),
         );
         page("Configurações", &body)
+    }
+
+    fn crashes_page(&self) -> String {
+        let reports = self.crashes.as_ref().map(|s| s.list()).unwrap_or_default();
+        let mut items = String::new();
+        for r in &reports {
+            let kind = match r.kind {
+                arara_core::CrashKind::Browser => "Navegador",
+                arara_core::CrashKind::Content => "Página",
+            };
+            items.push_str(&format!(
+                r#"<details class="crash"><summary><b>{}</b> · {kind} · {}</summary>
+<dl><dt>Página</dt><dd>{}</dd><dt>Versão</dt><dd>{} ({}/{})</dd></dl>
+<pre>{}</pre></details>"#,
+                format_time(r.time),
+                escape(r.reason.lines().next().unwrap_or("")),
+                escape(r.page.as_deref().unwrap_or("—")),
+                escape(&r.version),
+                escape(&r.os),
+                escape(&r.arch),
+                escape(&format!("{}\n\n{}", r.reason, r.backtrace.as_deref().unwrap_or(""))),
+            ));
+        }
+        let content = if reports.is_empty() {
+            r#"<p class="hint">Nenhum travamento registrado.</p>"#.to_owned()
+        } else {
+            format!(
+                r#"{items}<form action="arara://crashes/clear"><input type="hidden" name="t" value="{}">
+<button type="submit">Apagar relatórios</button></form>"#,
+                escape(&self.token)
+            )
+        };
+        let body = format!(
+            r#"<main><h1>Relatórios de travamento</h1>
+<p class="hint">Ficam só neste computador. Das páginas, guardamos apenas o endereço sem parâmetros.</p>{content}</main>"#
+        );
+        page("Relatórios de travamento", &body)
     }
 
     fn blocked_page(&self, url: &Url) -> String {
@@ -630,6 +680,7 @@ fn about_page() -> String {
 <dt>Motor</dt><dd>Servo 0.8 (Stylo, WebRender, SpiderMonkey)</dd>
 <dt>Plataforma</dt><dd>{} / {}</dd>
 <dt>Licença</dt><dd>MPL-2.0</dd>
+<dt>Diagnóstico</dt><dd><a href="arara://crashes/">Relatórios de travamento</a></dd>
 </dl></main>"#,
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,

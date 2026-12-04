@@ -32,7 +32,7 @@ pub enum EngineEvent {
         webview: WebView,
     },
     Closed(WebViewId),
-    Crashed(WebViewId, String),
+    Crashed(WebViewId, String, Option<String>),
     Blocked(WebViewId),
     /// Recarregar `WebViewId` em outra URL (ex.: sem parâmetros de rastreio).
     Redirect(WebViewId, Url),
@@ -125,8 +125,8 @@ impl WebViewDelegate for ContentDelegate {
         self.push(EngineEvent::Closed(webview.id()));
     }
 
-    fn notify_crashed(&self, webview: WebView, reason: String, _backtrace: Option<String>) {
-        self.push(EngineEvent::Crashed(webview.id(), reason));
+    fn notify_crashed(&self, webview: WebView, reason: String, backtrace: Option<String>) {
+        self.push(EngineEvent::Crashed(webview.id(), reason, backtrace));
     }
 
     fn show_embedder_control(&self, webview: WebView, control: servo::EmbedderControl) {

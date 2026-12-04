@@ -44,6 +44,11 @@ impl Profile {
         }
     }
 
+    /// Relatórios de travamento (ver `crash`).
+    pub fn crashes_dir(&self) -> PathBuf {
+        self.dir.join("crashes")
+    }
+
     pub fn history_db(&self) -> PathBuf {
         self.dir.join("history.sqlite")
     }

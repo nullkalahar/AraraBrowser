@@ -6,12 +6,14 @@
 //! chamadas aqui e reflete o resultado na interface.
 
 pub mod command;
+pub mod crash;
 pub mod profile;
 pub mod session;
 pub mod settings;
 pub mod tabs;
 
 pub use command::{Command, Shortcut};
+pub use crash::{CrashKind, CrashReport, CrashStore};
 pub use profile::{Profile, ProfileError};
 pub use session::{Session, SessionError, TabSnapshot, WindowSnapshot};
 pub use settings::Settings;

@@ -139,6 +139,11 @@ impl App {
             let db = profile.history_db();
             (profile, Some(db))
         };
+        // Relatórios de travamento (não na janela privativa).
+        let crashes = (!args.private).then(|| arara_core::CrashStore::new(profile.crashes_dir()));
+        if let Some(store) = &crashes {
+            arara_core::crash::install_panic_hook(store.clone());
+        }
         let open_store = |path: &Option<PathBuf>| match path {
             Some(p) => Store::open(p),
             None => Store::in_memory(),
@@ -224,6 +229,7 @@ impl App {
                     blocked_total.clone(),
                     settings.clone(),
                     settings_path.clone(),
+                    crashes.clone(),
                 ),
             )
             .map_err(|e| format!("{e:?}"))?;
@@ -307,6 +313,7 @@ impl App {
             settings,
             settings_path,
             blocked_total,
+            crashes,
         };
         Ok(Browser::new(
             window, servo, window_ctx, config, shared, ui_rx, bg_rx,

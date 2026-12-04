@@ -76,6 +76,8 @@ pub struct Shared {
     pub settings: Arc<Mutex<Settings>>,
     pub settings_path: Option<std::path::PathBuf>,
     pub blocked_total: Arc<AtomicU64>,
+    /// `None` na janela privativa (nada vai para o disco).
+    pub crashes: Option<arara_core::CrashStore>,
 }
 
 pub struct Browser {
@@ -112,6 +114,7 @@ pub struct Browser {
     engines: Vec<SearchEngine>,
     settings: Arc<Mutex<Settings>>,
     settings_path: Option<std::path::PathBuf>,
+    crashes: Option<arara_core::CrashStore>,
     private: bool,
 
     modifiers: ModifiersState,
@@ -141,6 +144,7 @@ impl Browser {
             settings,
             settings_path,
             blocked_total,
+            crashes,
         } = shared;
         let size = window.inner_size();
         let hidpi = window.scale_factor() as f32;
@@ -210,6 +214,7 @@ impl Browser {
             pending_load: HashSet::new(),
             typed: HashSet::new(),
             content_delegate,
+            crashes,
             events,
             ui_messages,
             background,
@@ -744,9 +749,23 @@ impl Browser {
                     self.close_tab(id);
                 }
             },
-            EngineEvent::Crashed(wv, reason) => {
+            EngineEvent::Crashed(wv, reason, backtrace) => {
                 tracing::error!("a aba travou: {reason}");
-                if let Some(id) = self.by_webview.get(&wv).copied() {
+                let id = self.by_webview.get(&wv).copied();
+                if let Some(store) = &self.crashes {
+                    let page = id.and_then(|id| self.tabs.get(id)).and_then(|t| t.url.clone());
+                    let report = arara_core::CrashReport::new(
+                        arara_core::CrashKind::Content,
+                        reason,
+                        backtrace,
+                        page.as_ref(),
+                    );
+                    match store.write(&report) {
+                        Ok(path) => tracing::info!("relatório de travamento: {}", path.display()),
+                        Err(e) => tracing::warn!("não foi possível gravar o relatório: {e}"),
+                    }
+                }
+                if let Some(id) = id {
                     self.tabs.update(id, |t| {
                         t.loading = false;
                         t.title = "Esta página travou".into();

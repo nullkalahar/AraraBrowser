@@ -44,4 +44,8 @@ main.blocked .host { font-size: 20px; font-weight: 600; word-break: break-all; }
 main.blocked dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
 main.blocked dt { color: var(--muted); }
 main.blocked form { margin-top: 16px; }
-main.blocked button { height: 36px; padding: 0 20px; border-radius: 18px; border: 0; background: var(--accent-2); color: #fff; font: inherit; }
+main > form button, main.blocked button { height: 36px; padding: 0 20px; border-radius: 18px; border: 0; background: var(--accent-2); color: #fff; font: inherit; }
+/* Relatórios de travamento */
+details.crash { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; }
+details.crash summary { cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+details.crash pre { font: 12px ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; max-height: 320px; overflow: auto; }
