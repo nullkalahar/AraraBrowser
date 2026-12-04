@@ -298,8 +298,8 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 | Pop-ups: `<select>`, menu de contexto, diálogos | ✅ |
 | Configurações persistentes, limpeza de dados | ✅ |
 | Bloqueador + listas EasyList/EasyPrivacy atualizadas | ✅ |
-| Multiprocesso (processos de conteúdo) | 🟡 ligado; falta garantir 1 processo por site |
-| Sandbox por SO | ⬜ (o `gaol` do Servo não cobre aarch64/Windows) |
+| Multiprocesso com isolamento por site (eTLD+1, iframes fora do processo) | ✅ verificado no E2E (`tests/e2e/run.sh`) |
+| Sandbox por SO | 🟡 macOS estágio 1 (Seatbelt: sem rede, escrita, exec, fork; ADR 0007); Linux/Windows a fazer |
 | Atualizador assinado | ⬜ |
 | Crash reporting (minidumps) | ⬜ |
 | Empacotamento macOS (.app/.dmg, ícone, assinatura ad-hoc) | ✅ script; notarização exige conta Apple Developer |
@@ -316,10 +316,11 @@ contribuir upstream ou manter patches via `[patch.crates-io]` (ADR 0001).
   conteúdo em sites pesados; desligamos asserções de debug das dependências
   no perfil `dev` (em release elas já não existem).
 - O processo de conteúdo que travou não derrubou o navegador: o isolamento já funciona.
+- Com a sandbox ativa, o UOL carrega normalmente em três processos de conteúdo.
 
 ## 12. Próximos passos
 
-1. Sandbox do processo de conteúdo no macOS (Seatbelt) e garantia de processo por site.
+1. Sandbox estágio 2 no macOS (`deny default`), seccomp no Linux, AppContainer no Windows.
 2. Downloads e "localizar na página" (exigem trabalho no Servo).
 3. Painel de compatibilidade: top-1.000 com capturas diárias via `--screenshot`.
 4. Atualizador assinado e crash reporting.
