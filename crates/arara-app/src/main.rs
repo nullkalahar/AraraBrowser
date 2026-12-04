@@ -410,6 +410,25 @@ impl App {
     }
 }
 
+/// Encerra o processo de conteúdo se o navegador morrer: sem isso, um
+/// navegador derrubado (kill, crash) deixava renderers órfãos rodando.
+fn watch_parent() {
+    #[cfg(unix)]
+    {
+        let parent = std::os::unix::process::parent_id();
+        let _ = std::thread::Builder::new()
+            .name("parent-watch".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    if std::os::unix::process::parent_id() != parent {
+                        std::process::exit(0);
+                    }
+                }
+            });
+    }
+}
+
 /// Início do processo, para as métricas de desempenho (`arara::metrics`).
 pub static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
@@ -432,6 +451,8 @@ fn main() {
                     std::process::exit(1);
                 },
             }
+            // Depois da sandbox: no Linux, os namespaces exigem uma só thread.
+            watch_parent();
             servo::run_content_process(token);
             return;
         }

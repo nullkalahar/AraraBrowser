@@ -14,3 +14,17 @@ unsafe_code = "allow"
 [target.'cfg(target_os = "linux")'.dependencies]
 seccompiler = "0.5"
 libc = "0.2"
+
+# Roda na thread principal (sem o harness de testes, que é multithread):
+# no Linux, os namespaces só entram num processo com uma única thread.
+[[test]]
+name = "namespaces"
+harness = false
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+] }

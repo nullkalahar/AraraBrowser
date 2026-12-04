@@ -28,7 +28,10 @@ pub struct DevtoolsState {
 
 impl DevtoolsState {
     pub fn new(enabled: bool) -> Arc<Self> {
-        Arc::new(DevtoolsState { enabled, ..Default::default() })
+        Arc::new(DevtoolsState {
+            enabled,
+            ..Default::default()
+        })
     }
 
     pub fn port(&self) -> Option<u16> {
@@ -46,7 +49,11 @@ impl DevtoolsState {
     }
 
     pub fn armed(&self) -> bool {
-        self.armed_until.lock().ok().and_then(|u| *u).is_some_and(|u| Instant::now() < u)
+        self.armed_until
+            .lock()
+            .ok()
+            .and_then(|u| *u)
+            .is_some_and(|u| Instant::now() < u)
     }
 }
 

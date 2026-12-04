@@ -7,14 +7,16 @@
 //!
 //! | SO      | Mecanismo                          | Estado            |
 //! |---------|------------------------------------|-------------------|
-//! | macOS   | Seatbelt (`sandbox_init`)          | estágio 1 (abaixo) |
-//! | Linux   | seccomp-bpf                        | estágio 1 (sem namespaces ainda) |
-//! | Windows | AppContainer + restricted token    | a fazer           |
+//! | macOS   | Seatbelt (`sandbox_init`)          | estágio 2 (abaixo) |
+//! | Linux   | user+net namespaces + seccomp-bpf  | estágio 2 (namespaces quando o kernel permite) |
+//! | Windows | job object + mitigações            | estágio 1 (AppContainer exige patch no Servo) |
 //!
-//! Estágio 1 no macOS: tudo é negado por padrão para rede, escrita em disco,
-//! execução e criação de processos; leitura e IPC continuam permitidos. O
-//! estágio 2 inverte para `deny default` com lista explícita do que o motor
-//! precisa (exige mapear os serviços Mach usados pelo Servo).
+//! macOS, estágio 2 (padrão): `deny default` com uma lista explícita do que o
+//! motor precisa: leitura das bibliotecas do sistema e do próprio executável,
+//! o IPC do Servo (portas Mach `org.rust-lang.ipc-channel.*` e memória
+//! compartilhada) e o serviço de fontes. Rede, escrita, exec, fork e qualquer
+//! outro serviço do sistema ficam negados. O estágio 1 (`allow default` com
+//! negações) continua disponível para diagnóstico com `ARARA_SANDBOX_STAGE=1`.
 
 #[derive(Debug)]
 pub enum SandboxError {
@@ -50,9 +52,69 @@ pub const MACOS_CONTENT_PROFILE: &str = r#"
 (deny process-fork)
 "#;
 
+/// Perfil Seatbelt de estágio 2: nega tudo e libera só o necessário.
+/// `@EXE_DIR@` é trocado pela pasta do executável (já escapada).
+pub const MACOS_CONTENT_PROFILE_STAGE2: &str = r#"
+(version 1)
+(deny default)
+
+; O próprio processo.
+(allow process-info* (target self))
+(allow signal (target self))
+(allow sysctl-read)
+
+; Leitura: sistema, dyld e o executável (e recursos ao lado dele).
+(allow file-read-metadata)
+(allow file-read*
+  (subpath "/System")
+  (subpath "/usr/lib")
+  (subpath "/usr/share")
+  (subpath "/Library/Fonts")
+  (subpath "/private/var/db/timezone")
+  (subpath "/private/var/db/dyld")
+  (literal "/private/etc/localtime")
+  (literal "/dev/urandom")
+  (literal "/dev/random")
+  (literal "/dev/null")
+  (subpath "@EXE_DIR@"))
+(allow file-write-data (literal "/dev/null"))
+(allow file-ioctl (literal "/dev/null"))
+
+; IPC do Servo (ipc-channel usa portas Mach registradas no bootstrap) e
+; memória compartilhada.
+(allow mach-lookup (global-name-regex #"^org\.rust-lang\.ipc-channel\."))
+(allow ipc-posix-shm-read* ipc-posix-shm-write-data)
+
+; Fontes do sistema (CoreText).
+(allow mach-lookup (global-name "com.apple.fonts"))
+(allow user-preference-read (preference-domain "com.apple.CoreText"))
+"#;
+
+/// Escapa um caminho para um literal de string SBPL.
+fn sbpl_string(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Perfil de estágio 2 pronto para a pasta do executável `exe_dir`.
+pub fn macos_stage2_profile(exe_dir: &std::path::Path) -> String {
+    let dir = exe_dir.canonicalize().unwrap_or_else(|_| exe_dir.to_path_buf());
+    MACOS_CONTENT_PROFILE_STAGE2.replace("@EXE_DIR@", &sbpl_string(&dir.to_string_lossy()))
+}
+
 /// Aplica a sandbox ao processo atual. É irreversível.
 pub fn enter_content_sandbox() -> Result<(), SandboxError> {
-    imp::enter(MACOS_CONTENT_PROFILE)
+    if std::env::var_os("ARARA_SANDBOX_STAGE").is_some_and(|v| v == "1") {
+        return imp::enter(MACOS_CONTENT_PROFILE);
+    }
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+        .ok_or_else(|| SandboxError::Rejected("pasta do executável desconhecida".into()))?;
+    if cfg!(target_os = "macos") {
+        imp::enter(&macos_stage2_profile(&exe_dir))
+    } else {
+        imp::enter(MACOS_CONTENT_PROFILE)
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -210,7 +272,24 @@ mod imp {
         filter.try_into().map_err(err)
     }
 
+    /// Estágio 2: namespaces de usuário e de rede novos. O processo fica sem
+    /// nenhuma interface de rede (nem loopback) e sem privilégios sobre o
+    /// sistema. Exige processo com uma única thread e user namespaces sem
+    /// privilégio habilitados no kernel; se não der, segue só com o seccomp.
+    fn enter_namespaces() -> bool {
+        // SAFETY: `unshare` só altera os namespaces deste processo; sem ponteiros.
+        let rc = unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET) };
+        if rc != 0 {
+            eprintln!(
+                "Arara: aviso: namespaces indisponíveis ({}); seguindo só com seccomp",
+                std::io::Error::last_os_error()
+            );
+        }
+        rc == 0
+    }
+
     pub fn enter(_profile: &str) -> Result<(), SandboxError> {
+        enter_namespaces();
         let deny = deny_filter()?;
         let enosys = enosys_filter()?;
         // TSYNC: vale para todas as threads já existentes do processo.
@@ -220,7 +299,122 @@ mod imp {
     }
 }
 
+/// Windows, estágio 1. O Servo cria o processo de conteúdo com um
+/// `Command` comum, então AppContainer e token restrito (que precisam ser
+/// definidos na criação) exigem um patch no Servo. O processo se restringe
+/// sozinho ao começar:
+/// - job object com limite de 1 processo ativo (não cria processos filhos) e
+///   restrições de interface (área de transferência, átomos globais, desktop);
+/// - políticas de mitigação: sem pontos de extensão legados (AppInit DLLs,
+///   hooks), sem DLLs de compartilhamentos remotos ou com rótulo baixo, DLLs
+///   preferindo System32, verificação estrita de handles.
+///
+/// O nível de integridade não é rebaixado para Low: o IPC do Servo no Windows
+/// (`ipc-channel`) abre o processo pai com `PROCESS_DUP_HANDLE`, o que um
+/// processo Low não consegue fazer num pai Medium.
+#[cfg(windows)]
+mod imp {
+    use std::ffi::c_void;
+    use std::mem::size_of;
+
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+        JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_UILIMIT_DESKTOP,
+        JOB_OBJECT_UILIMIT_DISPLAYSETTINGS, JOB_OBJECT_UILIMIT_EXITWINDOWS, JOB_OBJECT_UILIMIT_GLOBALATOMS,
+        JOB_OBJECT_UILIMIT_HANDLES, JOB_OBJECT_UILIMIT_READCLIPBOARD, JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS,
+        JOB_OBJECT_UILIMIT_WRITECLIPBOARD, JOBOBJECT_BASIC_UI_RESTRICTIONS,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicUIRestrictions,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, PROCESS_MITIGATION_POLICY, ProcessExtensionPointDisablePolicy,
+        ProcessImageLoadPolicy, ProcessStrictHandleCheckPolicy, SetProcessMitigationPolicy,
+    };
+
+    use super::SandboxError;
+
+    fn last_error(what: &str) -> SandboxError {
+        // SAFETY: só lê o último erro da thread atual.
+        SandboxError::Rejected(format!("{what}: erro {}", unsafe { GetLastError() }))
+    }
+
+    fn job() -> Result<(), SandboxError> {
+        // SAFETY: argumentos nulos pedem um job anônimo com segurança padrão.
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if job.is_null() {
+            return Err(last_error("CreateJobObjectW"));
+        }
+        // SAFETY: estrutura de dados simples; zero é um valor válido.
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limits.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+        limits.BasicLimitInformation.ActiveProcessLimit = 1;
+        let ui = JOBOBJECT_BASIC_UI_RESTRICTIONS {
+            UIRestrictionsClass: JOB_OBJECT_UILIMIT_DESKTOP
+                | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS
+                | JOB_OBJECT_UILIMIT_EXITWINDOWS
+                | JOB_OBJECT_UILIMIT_GLOBALATOMS
+                | JOB_OBJECT_UILIMIT_HANDLES
+                | JOB_OBJECT_UILIMIT_READCLIPBOARD
+                | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS
+                | JOB_OBJECT_UILIMIT_WRITECLIPBOARD,
+        };
+        // SAFETY: `job` é um handle válido; os ponteiros apontam para estruturas
+        // locais do tamanho informado, que vivem durante as chamadas. O handle
+        // do job fica aberto até o fim do processo, de propósito.
+        unsafe {
+            if SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &limits as *const _ as *const c_void,
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            ) == 0
+            {
+                return Err(last_error("limites do job"));
+            }
+            if SetInformationJobObject(
+                job,
+                JobObjectBasicUIRestrictions,
+                &ui as *const _ as *const c_void,
+                size_of::<JOBOBJECT_BASIC_UI_RESTRICTIONS>() as u32,
+            ) == 0
+            {
+                return Err(last_error("restrições de interface do job"));
+            }
+            if AssignProcessToJobObject(job, GetCurrentProcess()) == 0 {
+                return Err(last_error("AssignProcessToJobObject"));
+            }
+        }
+        Ok(())
+    }
+
+    fn mitigation(policy: PROCESS_MITIGATION_POLICY, flags: u32, what: &str) -> Result<(), SandboxError> {
+        // As estruturas dessas políticas são um único campo `Flags: u32`.
+        // SAFETY: ponteiro para um u32 local, com o tamanho correto.
+        let ok = unsafe {
+            SetProcessMitigationPolicy(policy, &flags as *const u32 as *const c_void, size_of::<u32>())
+        };
+        if ok == 0 {
+            return Err(last_error(what));
+        }
+        Ok(())
+    }
+
+    pub fn enter(_profile: &str) -> Result<(), SandboxError> {
+        job()?;
+        // DisableExtensionPoints.
+        mitigation(ProcessExtensionPointDisablePolicy, 0b1, "pontos de extensão")?;
+        // NoRemoteImages | NoLowMandatoryLabelImages | PreferSystem32Images.
+        mitigation(ProcessImageLoadPolicy, 0b111, "carga de DLLs")?;
+        // RaiseExceptionOnInvalidHandleReference | HandleExceptionsPermanentlyEnabled.
+        mitigation(ProcessStrictHandleCheckPolicy, 0b11, "verificação de handles")?;
+        Ok(())
+    }
+}
+
 #[cfg(not(any(
+    windows,
     target_os = "macos",
     all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))
 )))]

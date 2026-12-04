@@ -12,10 +12,15 @@ fn content_sandbox_blocks_network_writes_and_exec() {
     // Preparado antes de entrar na sandbox: um servidor local e um arquivo para ler.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
-    let dir = std::env::temp_dir().join(format!("arara-sandbox-test-{}", std::process::id()));
+    // A sandbox libera leitura na pasta do executável.
+    let exe_dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+    let dir = exe_dir.join(format!("arara-sandbox-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let readable = dir.join("pode-ler.txt");
     std::fs::write(&readable, "ok").unwrap();
+    // Fora das pastas liberadas (só vale no estágio 2 do macOS).
+    let outside = std::env::temp_dir().join(format!("arara-sandbox-fora-{}.txt", std::process::id()));
+    std::fs::write(&outside, "segredo").unwrap();
 
     arara_sandbox::enter_content_sandbox().expect("o SO deve aceitar a sandbox");
 
@@ -44,9 +49,34 @@ fn content_sandbox_blocks_network_writes_and_exec() {
         b.read_exact(&mut buf).unwrap();
         assert_eq!(&buf, b"ipc");
     }
+    #[cfg(target_os = "macos")]
+    assert!(
+        std::fs::read_to_string(&outside).is_err(),
+        "leitura fora das pastas liberadas deveria estar bloqueada"
+    );
+    let _ = &outside;
     assert_eq!(
         std::fs::read_to_string(&readable).unwrap(),
         "ok",
         "leitura continua permitida"
+    );
+}
+
+/// Windows, estágio 1: sem processos filhos; threads continuam.
+#[cfg(windows)]
+#[test]
+fn content_sandbox_blocks_child_processes() {
+    arara_sandbox::enter_content_sandbox().expect("o SO deve aceitar a sandbox");
+    assert!(
+        std::process::Command::new("cmd")
+            .args(["/C", "exit"])
+            .output()
+            .is_err(),
+        "criar processo deveria estar bloqueado"
+    );
+    assert_eq!(
+        std::thread::spawn(|| 21 * 2).join().unwrap(),
+        42,
+        "threads devem funcionar"
     );
 }

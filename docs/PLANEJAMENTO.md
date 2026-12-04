@@ -300,7 +300,7 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 | Bloqueador + listas EasyList/EasyPrivacy atualizadas | ✅ |
 | AraraShield: anúncios, rastreadores, apostas, adulto, listas do usuário, SafeSearch | ✅ (ADR 0008; E2E `tests/e2e/ararashield.arara`) |
 | Multiprocesso com isolamento por site (eTLD+1, iframes fora do processo) | ✅ verificado no E2E (`tests/e2e/run.sh`) |
-| Sandbox por SO | 🟡 macOS estágio 1 (Seatbelt) e Linux estágio 1 (seccomp-bpf: sem rede além de Unix sockets, escrita, exec, fork; ADR 0007, testado no CI Linux); falta estágio 2 e Windows (AppContainer) |
+| Sandbox por SO | 🟡 macOS estágio 2 (Seatbelt `deny default`, sem acesso à pasta pessoal nem a serviços do sistema), Linux estágio 2 (user+net namespaces quando o kernel permite, mais seccomp-bpf), Windows estágio 1 (job object sem processos filhos + mitigações); renderers encerram se o navegador morrer (ADR 0007 e 0010). Falta AppContainer no Windows (patch no Servo) e namespace de montagem no Linux |
 | Atualizador assinado | 🟡 manifesto Ed25519 + SHA-256 + anti-downgrade/expiração, ferramenta de lançamento (ADR 0009); falta servidor e instalação silenciosa |
 | Crash reporting | 🟡 relatórios locais (navegador e páginas) em `<perfil>/crashes`, página `arara://crashes`; falta envio com consentimento e minidumps nativos |
 | Empacotamento macOS (.app/.dmg, ícone, assinatura ad-hoc) | ✅ script; notarização exige conta Apple Developer |
@@ -337,7 +337,7 @@ via `[patch.crates-io]` (ADR 0001).
 
 ## 12. Próximos passos
 
-1. Sandbox estágio 2 (`deny default` no macOS, namespaces no Linux) e AppContainer no Windows.
+1. Sandbox: AppContainer no Windows (exige patch no Servo para criar o processo de conteúdo) e namespace de montagem no Linux.
 2. Downloads (exigem trabalho no Servo). Localizar na página já funciona (via script na página; busca nativa no motor ainda seria melhor).
 3. Painel de compatibilidade: ampliar para o top-1.000 e integrar o WPT.
 4. Servidor de lançamentos, chave de produção offline e instalação silenciosa; envio de relatórios de travamento com consentimento.
