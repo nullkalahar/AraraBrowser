@@ -31,6 +31,7 @@ pub enum Command {
     ShowBookmarks,
     ShowDownloads,
     ShowSettings,
+    ShowAbout,
     ToggleDevTools,
     Print,
     Quit,

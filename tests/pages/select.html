@@ -1,0 +1,7 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Teste de select</title>
+<style>body{font:16px sans-serif;margin:40px} select{font-size:16px;padding:4px}</style>
+<h1>Escolha uma fruta</h1>
+<select id="s"><option>Banana</option><option selected>Caju</option><option>Goiaba</option>
+<optgroup label="Cítricas"><option>Laranja</option><option disabled>Limão (esgotado)</option></optgroup></select>
+<p id="out">Selecionado: Caju</p>
+<script>s.addEventListener("change", () => out.textContent = "Selecionado: " + s.value);</script>

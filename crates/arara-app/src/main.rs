@@ -2,6 +2,7 @@
 //!
 //! Uso: `arara [--private] [--no-restore] [--single-process] [--profile NOME] [URL...]`
 
+mod automation;
 mod browser;
 mod delegate;
 mod keys;
@@ -42,6 +43,8 @@ struct Args {
     /// Salva uma captura da janela após `screenshot_delay` segundos e sai (testes/CI).
     screenshot: Option<PathBuf>,
     screenshot_delay: u64,
+    /// Roteiro de automação (testes de ponta a ponta).
+    script: Option<PathBuf>,
     urls: Vec<String>,
 }
 
@@ -55,6 +58,7 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Args {
             "--single-process" => args.single_process = true,
             "--profile" => args.profile = raw.next(),
             "--screenshot" => args.screenshot = raw.next().map(PathBuf::from),
+            "--script" => args.script = raw.next().map(PathBuf::from),
             "--screenshot-delay" => {
                 args.screenshot_delay = raw.next().and_then(|s| s.parse().ok()).unwrap_or(6)
             },
@@ -89,8 +93,14 @@ fn random_token() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Wake;
+/// Eventos que acordam o loop principal.
+#[derive(Debug, Clone)]
+enum Wake {
+    /// O motor ou a UI têm trabalho pendente.
+    Engine,
+    /// Próximo passo de um roteiro de automação.
+    Script(automation::Step),
+}
 
 #[derive(Clone)]
 struct Waker(EventLoopProxy<Wake>);
@@ -100,7 +110,7 @@ impl EventLoopWaker for Waker {
         Box::new(self.clone())
     }
     fn wake(&self) {
-        let _ = self.0.send_event(Wake);
+        let _ = self.0.send_event(Wake::Engine);
     }
 }
 
@@ -163,7 +173,7 @@ impl App {
                     UiChannel {
                         sender: ui_tx,
                         wake: Box::new(move || {
-                            let _ = wake_proxy.send_event(Wake);
+                            let _ = wake_proxy.send_event(Wake::Engine);
                         }),
                     },
                     protocol_store,
@@ -210,7 +220,25 @@ impl App {
             let proxy = proxy.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(delay);
-                let _ = proxy.send_event(Wake);
+                let _ = proxy.send_event(Wake::Engine);
+            });
+        }
+        if let Some(path) = &args.script {
+            let text = std::fs::read_to_string(path).map_err(|e| format!("roteiro {}: {e}", path.display()))?;
+            let steps = automation::parse(&text)?;
+            let proxy = proxy.clone();
+            std::thread::spawn(move || {
+                for step in steps {
+                    match step {
+                        automation::Step::Wait(secs) => std::thread::sleep(std::time::Duration::from_secs_f64(secs)),
+                        step => {
+                            if proxy.send_event(Wake::Script(step)).is_err() {
+                                return;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(150));
+                        },
+                    }
+                }
             });
         }
         let config = BrowserConfig {
@@ -219,7 +247,7 @@ impl App {
             initial_urls,
             restore_session,
             screenshot: args.screenshot.clone().map(|p| {
-                (p, std::time::Instant::now() + std::time::Duration::from_secs(args.screenshot_delay.max(1)))
+                (p, std::time::Instant::now() + std::time::Duration::from_secs(args.screenshot_delay.max(1)), true)
             }),
         };
         let shared = browser::Shared { store, shield, engines, settings, settings_path, blocked_total };
@@ -242,8 +270,11 @@ impl ApplicationHandler<Wake> for App {
         }
     }
 
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, _event: Wake) {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Wake) {
         if let App::Running(browser) = self {
+            if let Wake::Script(step) = event {
+                browser.run_step(step);
+            }
             browser.servo().spin_event_loop();
             browser.process_pending();
             browser.tick();

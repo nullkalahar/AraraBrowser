@@ -126,6 +126,7 @@ impl AraraProtocol {
                 Reply::html(self.history_page(q.as_deref()))
             },
             ("about", _) => Reply::html(about_page()),
+            ("bookmarks", _) => Reply::html(self.bookmarks_page()),
             ("settings", "" | "/") if is_document => Reply::html(self.settings_page(query(url, "msg").as_deref())),
             ("settings", "/save") => {
                 if !self.authorized(url) {
@@ -280,6 +281,32 @@ document.getElementById("f").addEventListener("submit", async (e) => {{
 </script>"#
         );
         page("Nova aba", &body)
+    }
+
+    fn bookmarks_page(&self) -> String {
+        let items = self
+            .store
+            .as_ref()
+            .and_then(|s| s.lock().ok().and_then(|s| s.bookmarks_in(None).ok()))
+            .unwrap_or_default();
+        let mut rows = String::new();
+        for b in items {
+            match &b.url {
+                Some(url) => rows.push_str(&format!(
+                    r#"<tr><td><a href="{}">{}</a><div class="u">{}</div></td></tr>"#,
+                    escape(url.as_str()),
+                    escape(if b.title.is_empty() { url.as_str() } else { &b.title }),
+                    escape(url.as_str())
+                )),
+                None => rows.push_str(&format!("<tr><td><strong>{}</strong></td></tr>", escape(&b.title))),
+            }
+        }
+        let table = if rows.is_empty() {
+            r#"<p class="empty">Nenhum favorito ainda. Use a estrela na barra de endereço (⌘D).</p>"#.to_owned()
+        } else {
+            format!("<table>{rows}</table>")
+        };
+        page("Favoritos", &format!("<main><h1>Favoritos</h1>{table}</main>"))
     }
 
     fn history_page(&self, q: Option<&str>) -> String {

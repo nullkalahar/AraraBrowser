@@ -52,8 +52,16 @@ pub struct CssRect {
     pub h: f32,
 }
 
+/// De onde veio o pop-up.
+pub enum PopupSource {
+    /// Controle pedido pela página (via motor).
+    Engine(EmbedderControl),
+    /// Menu do próprio navegador; cada `choice` é um comando.
+    AppMenu(Vec<arara_core::Command>),
+}
+
 pub struct Popup {
-    pub control: EmbedderControl,
+    pub source: PopupSource,
     pub rect: CssRect,
     pub payload: PopupPayload,
     /// Para menus de contexto: ação de cada `choice`.
@@ -100,7 +108,7 @@ impl Popup {
                 let anchor = to_css(select.position(), vp);
                 let rect = place_list(anchor, anchor.w.max(160.0), list_height(&items), vp);
                 let payload = PopupPayload { kind: "select", items, message: String::new(), value: None, origin: String::new() };
-                Ok(Popup { control, rect, payload, actions: Vec::new() })
+                Ok(Popup { source: PopupSource::Engine(control), rect, payload, actions: Vec::new() })
             },
             EmbedderControl::ContextMenu(menu) => {
                 let mut items = Vec::new();
@@ -125,7 +133,7 @@ impl Popup {
                 let at = CssRect { x: click.x, y: click.y, w: 0.0, h: 0.0 };
                 let rect = place_menu(at, MENU_W, list_height(&items), vp);
                 let payload = PopupPayload { kind: "menu", items, message: String::new(), value: None, origin: String::new() };
-                Ok(Popup { control, rect, payload, actions })
+                Ok(Popup { source: PopupSource::Engine(control), rect, payload, actions })
             },
             EmbedderControl::SimpleDialog(dialog) => {
                 let (kind, value) = match dialog {
@@ -143,24 +151,68 @@ impl Popup {
                     value,
                     origin,
                 };
-                Ok(Popup { control, rect, payload, actions: Vec::new() })
+                Ok(Popup { source: PopupSource::Engine(control), rect, payload, actions: Vec::new() })
             },
             _ => Err(control),
         }
     }
 
-    pub fn id(&self) -> servo::EmbedderControlId {
-        self.control.id()
+    /// Menu principal do navegador (botão ☰), ancorado no canto direito da barra.
+    pub fn app_menu(entries: &[(&str, Option<arara_core::Command>)], anchor_right: f32, vp: Viewport) -> Self {
+        let mut items = Vec::new();
+        let mut commands = Vec::new();
+        for (label, command) in entries {
+            match command {
+                Some(cmd) => {
+                    items.push(PopupItem {
+                        label: (*label).to_owned(),
+                        enabled: true,
+                        choice: commands.len(),
+                        ..Default::default()
+                    });
+                    commands.push(cmd.clone());
+                },
+                None => items.push(PopupItem { separator: true, ..Default::default() }),
+            }
+        }
+        let h = list_height(&items);
+        let x = (anchor_right - MENU_W).max(0.0);
+        let rect = place_menu(CssRect { x, y: vp.content_top - 4.0, w: 0.0, h: 0.0 }, MENU_W, h, vp);
+        let payload = PopupPayload { kind: "menu", items, message: String::new(), value: None, origin: String::new() };
+        Popup { source: PopupSource::AppMenu(commands), rect, payload, actions: Vec::new() }
+    }
+
+    pub fn id(&self) -> Option<servo::EmbedderControlId> {
+        match &self.source {
+            PopupSource::Engine(control) => Some(control.id()),
+            PopupSource::AppMenu(_) => None,
+        }
+    }
+
+    /// Diálogos e o menu do navegador recebem o foco do teclado; `<select>` e
+    /// menus de contexto não (a página fecharia o controle ao perder o foco).
+    pub fn takes_focus(&self) -> bool {
+        match &self.source {
+            PopupSource::AppMenu(_) => true,
+            PopupSource::Engine(control) => matches!(control, EmbedderControl::SimpleDialog(_)),
+        }
     }
 
     /// Modal: só diálogos bloqueiam interação fora do pop-up.
     pub fn is_modal(&self) -> bool {
-        matches!(self.control, EmbedderControl::SimpleDialog(_))
+        matches!(self.source, PopupSource::Engine(EmbedderControl::SimpleDialog(_)))
     }
 
-    /// Aplica a resposta do usuário e consome o controle.
-    pub fn respond(self, ok: bool, choice: Option<usize>, value: Option<String>) {
-        match self.control {
+    /// Aplica a resposta do usuário e consome o pop-up. Para o menu do
+    /// navegador, devolve o comando escolhido.
+    pub fn respond(self, ok: bool, choice: Option<usize>, value: Option<String>) -> Option<arara_core::Command> {
+        let control = match self.source {
+            PopupSource::AppMenu(commands) => {
+                return choice.filter(|_| ok).and_then(|c| commands.get(c).cloned());
+            },
+            PopupSource::Engine(control) => control,
+        };
+        match control {
             EmbedderControl::SelectElement(mut select) => {
                 if ok {
                     if let Some(id) = choice {
@@ -198,6 +250,7 @@ impl Popup {
             // Outros controles são respondidos por padrão ao serem descartados.
             other => drop(other),
         }
+        None
     }
 }
 

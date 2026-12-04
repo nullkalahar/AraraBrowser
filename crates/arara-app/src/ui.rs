@@ -31,6 +31,8 @@ pub enum UiAction {
     SettingsChanged,
     /// Limpar dados de navegação desde `since` (segundos Unix; 0 = tudo).
     ClearBrowsingData { since: i64 },
+    /// Abrir o menu principal; `right` é a borda direita do botão (px CSS).
+    ShowMenu { right: f32 },
     /// A webview de pop-ups terminou de carregar.
     PopupReady,
     /// Resposta a um pop-up (`<select>`, menu de contexto ou diálogo).

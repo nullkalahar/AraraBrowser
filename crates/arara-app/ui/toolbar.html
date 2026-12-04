@@ -113,7 +113,7 @@
     </div>
     <button class="btn" id="star" title="Favoritar (⌘D)">&#9734;</button>
     <button class="btn" id="shield" title="Proteção contra rastreadores"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2.5 4 5.5v6c0 5 3.4 8.8 8 10 4.6-1.2 8-5 8-10v-6z"/></svg><span class="count" hidden></span></button>
-    <button class="btn" id="menu" title="Histórico">&#9776;</button>
+    <button class="btn" id="menu" title="Menu">&#9776;</button>
   </div>
 <script>
 "use strict";
@@ -274,7 +274,10 @@ $("reload").addEventListener("click", () => send({ cmd: state.loading ? "stop" :
 $("newtab").addEventListener("click", () => send({ cmd: "new-tab" }));
 $("star").addEventListener("click", () => send({ cmd: "bookmark" }));
 $("shield").addEventListener("click", () => send({ cmd: "shield-toggle" }));
-$("menu").addEventListener("click", () => send({ cmd: "show-history" }));
+$("menu").addEventListener("click", () => {
+  const r = $("menu").getBoundingClientRect();
+  send({ cmd: "show-menu", right: r.right });
+});
 
 window.arara = { render, focusLocation };
 send({ cmd: "ui-ready" });

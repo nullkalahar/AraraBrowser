@@ -44,7 +44,7 @@ pub struct BrowserConfig {
     pub initial_urls: Vec<Url>,
     pub restore_session: bool,
     /// Captura de tela agendada: caminho e instante.
-    pub screenshot: Option<(std::path::PathBuf, std::time::Instant)>,
+    pub screenshot: Option<(std::path::PathBuf, std::time::Instant, bool)>,
 }
 
 /// Estado compartilhado criado na inicialização.
@@ -99,7 +99,7 @@ pub struct Browser {
     ui_dirty: bool,
     session_dirty: bool,
     quit_requested: bool,
-    screenshot: Option<(std::path::PathBuf, std::time::Instant)>,
+    screenshot: Option<(std::path::PathBuf, std::time::Instant, bool)>,
 }
 
 impl Browser {
@@ -486,8 +486,14 @@ impl Browser {
             Command::ShowSettings => {
                 self.open_tab(Url::parse("arara://settings/").ok(), true);
             },
-            Command::ShowBookmarks | Command::ShowDownloads => {
+            Command::ShowBookmarks => {
+                self.open_tab(Url::parse("arara://bookmarks/").ok(), true);
+            },
+            Command::ShowAbout => {
                 self.open_tab(Url::parse("arara://about/").ok(), true);
+            },
+            Command::ShowDownloads => {
+                tracing::info!("downloads ainda não são suportados pelo Servo 0.8");
             },
             Command::Find | Command::Print | Command::ToggleDevTools => {
                 tracing::info!("comando ainda não suportado pelo motor: {command:?}");
@@ -601,7 +607,8 @@ impl Browser {
             },
             EngineEvent::ShowControl(wv, control) => self.show_control(wv, control),
             EngineEvent::HideControl(id) => {
-                if self.popup.as_ref().is_some_and(|p| p.id() == id) {
+                tracing::debug!("motor pediu para esconder o controle");
+                if self.popup.as_ref().is_some_and(|p| p.id() == Some(id)) {
                     self.popup = None;
                     self.popup_webview.hide();
                     self.window.request_redraw();
@@ -737,12 +744,14 @@ impl Browser {
                 UiAction::SettingsChanged => self.apply_settings(),
                 UiAction::ClearBrowsingData { since } => self.clear_browsing_data(since),
                 UiAction::ControlResponse { ok, choice, value } => {
-                    if let Some(popup) = self.popup.take() {
-                        popup.respond(ok, choice, value);
-                    }
+                    let command = self.popup.take().and_then(|popup| popup.respond(ok, choice, value));
                     self.popup_webview.hide();
                     self.focus_content();
+                    if let Some(command) = command {
+                        self.execute(command);
+                    }
                 },
+                UiAction::ShowMenu { right } => self.show_app_menu(right),
             },
         }
         self.window.request_redraw();
@@ -762,6 +771,7 @@ impl Browser {
     fn show_control(&mut self, webview: WebViewId, control: servo::EmbedderControl) {
         // Só a aba ativa pode abrir pop-ups; os demais são respondidos por padrão.
         let is_active = self.by_webview.get(&webview).copied() == self.tabs.active_id();
+        tracing::debug!(is_active, popup_ready = self.popup_ready, "controle pedido pela página");
         if !is_active || !self.popup_ready {
             return;
         }
@@ -780,6 +790,37 @@ impl Browser {
                 return;
             },
         };
+        self.open_popup(popup);
+    }
+
+    fn show_app_menu(&mut self, anchor_right: f32) {
+        if !self.popup_ready {
+            return;
+        }
+        self.dismiss_popup();
+        let entries: &[(&str, Option<Command>)] = &[
+            ("Nova aba", Some(Command::NewTab)),
+            ("Nova janela", Some(Command::NewWindow)),
+            ("Nova janela privativa", Some(Command::NewPrivateWindow)),
+            ("", None),
+            ("Histórico", Some(Command::ShowHistory)),
+            ("Favoritos", Some(Command::ShowBookmarks)),
+            ("Reabrir aba fechada", Some(Command::ReopenClosedTab)),
+            ("", None),
+            ("Aumentar zoom", Some(Command::ZoomIn)),
+            ("Diminuir zoom", Some(Command::ZoomOut)),
+            ("Tamanho original", Some(Command::ZoomReset)),
+            ("", None),
+            ("Configurações", Some(Command::ShowSettings)),
+            ("Sobre o Arara", Some(Command::ShowAbout)),
+            ("Sair", Some(Command::Quit)),
+        ];
+        let popup = Popup::app_menu(entries, anchor_right, self.viewport());
+        self.open_popup(popup);
+    }
+
+    fn open_popup(&mut self, popup: Popup) {
+        tracing::debug!(kind = popup.payload.kind, rect = ?popup.rect, "abrindo pop-up");
         let hidpi = self.hidpi();
         let size = PhysicalSize::new(
             (popup.rect.w * hidpi).round().max(1.0) as u32,
@@ -791,9 +832,13 @@ impl Browser {
             Err(e) => tracing::error!("pop-up não serializável: {e}"),
         }
         self.popup_webview.show();
-        self.popup_webview.set_focused(true);
-        if let Some(w) = self.active_webview() {
-            w.set_focused(false);
+        // `<select>` e menus de contexto fecham se a página perder o foco;
+        // nesses casos as teclas são repassadas ao pop-up via JS (ver keyboard_input).
+        if popup.takes_focus() {
+            self.popup_webview.set_focused(true);
+            if let Some(w) = self.active_webview() {
+                w.set_focused(false);
+            }
         }
         self.popup = Some(popup);
         self.window.request_redraw();
@@ -967,11 +1012,11 @@ impl Browser {
     /// Salva a imagem da janela (já composta, antes do `present`) se a
     /// captura agendada venceu. Usado em testes automatizados e no CI.
     fn take_scheduled_screenshot(&mut self, w: i32, h: i32) {
-        let due = self.screenshot.as_ref().is_some_and(|(_, at)| std::time::Instant::now() >= *at);
+        let due = self.screenshot.as_ref().is_some_and(|(_, at, _)| std::time::Instant::now() >= *at);
         if !due {
             return;
         }
-        let Some((path, _)) = self.screenshot.take() else { return };
+        let Some((path, _, quit_after)) = self.screenshot.take() else { return };
         let rect = servo::DeviceIntRect::from_size(servo::DeviceIntSize::new(w, h));
         match self.window_ctx.read_to_image(rect) {
             Some(image) => match image.save(&path) {
@@ -980,12 +1025,48 @@ impl Browser {
             },
             None => tracing::error!("não foi possível ler a imagem da janela"),
         }
-        self.quit_requested = true;
+        if quit_after {
+            self.quit_requested = true;
+        }
+    }
+
+    /// Executa um passo de roteiro de automação.
+    pub fn run_step(&mut self, step: crate::automation::Step) {
+        use crate::automation::Step;
+        let to_px = |x: f64, y: f64, s: f64| PhysicalPosition::new(x * s, y * s);
+        let s = self.window.scale_factor();
+        match step {
+            Step::Wait(_) => {},
+            Step::Navigate(input) => {
+                // `@/caminho` = arquivo relativo ao diretório atual (roteiros portáteis).
+                let input = match input.strip_prefix("@/") {
+                    Some(rel) => std::env::current_dir()
+                        .ok()
+                        .and_then(|d| Url::from_file_path(d.join(rel)).ok())
+                        .map(|u| u.to_string())
+                        .unwrap_or(input),
+                    None => input,
+                };
+                self.navigate_input(&input)
+            },
+            Step::Move { x, y } => self.cursor_moved(to_px(x, y, s)),
+            Step::Click { x, y } => {
+                self.cursor_moved(to_px(x, y, s));
+                self.mouse_input(ElementState::Pressed, winit::event::MouseButton::Left);
+                self.mouse_input(ElementState::Released, winit::event::MouseButton::Left);
+            },
+            Step::Command(command) => self.execute(command),
+            Step::Screenshot(path) => {
+                self.screenshot = Some((path, std::time::Instant::now(), false));
+            },
+            Step::Quit => self.quit_requested = true,
+        }
+        self.window.request_redraw();
     }
 
     /// Pede uma nova pintura se há captura agendada vencida.
     pub fn tick(&mut self) {
-        if self.screenshot.as_ref().is_some_and(|(_, at)| std::time::Instant::now() >= *at) {
+        if self.screenshot.as_ref().is_some_and(|(_, at, _)| std::time::Instant::now() >= *at) {
             self.window.request_redraw();
         }
     }
@@ -1114,9 +1195,21 @@ impl Browser {
     }
 
     pub fn keyboard_input(&mut self, event: &KeyEvent) {
-        if self.popup.is_some() {
-            let dom_event = InputEvent::Keyboard(keys::to_keyboard_event(event, self.modifiers));
-            self.popup_webview.notify_input_event(dom_event);
+        if let Some(popup) = &self.popup {
+            if popup.takes_focus() {
+                let dom_event = InputEvent::Keyboard(keys::to_keyboard_event(event, self.modifiers));
+                self.popup_webview.notify_input_event(dom_event);
+            } else if event.state == ElementState::Pressed {
+                let name = keys::shortcut_key_name(&event.logical_key);
+                let key = match name.as_str() {
+                    "arrowdown" => "ArrowDown",
+                    "arrowup" => "ArrowUp",
+                    "enter" => "Enter",
+                    "escape" => "Escape",
+                    _ => return,
+                };
+                self.popup_webview.evaluate_javascript(format!("arara.key({key:?})"), |_| {});
+            }
             return;
         }
         if event.state == ElementState::Pressed {

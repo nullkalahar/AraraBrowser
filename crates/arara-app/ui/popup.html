@@ -101,7 +101,7 @@ function show(p) {
   }
 }
 
-document.addEventListener("keydown", (e) => {
+function onKey(e) {
   if (!current) return;
   if (e.key === "Escape") { e.preventDefault(); respond({ ok: false }); return; }
   if (current.kind === "select" || current.kind === "menu") {
@@ -113,9 +113,12 @@ document.addEventListener("keydown", (e) => {
     const input = document.querySelector(".dialog input");
     respond({ ok: true, value: input ? input.value : null });
   }
-});
+}
+document.addEventListener("keydown", onKey);
+// Teclas repassadas pelo navegador quando o pop-up não tem o foco.
+function key(name) { onKey({ key: name, preventDefault() {} }); }
 
-window.arara = { show };
+window.arara = { show, key };
 fetch("arara://ui/cmd?t=" + TOKEN + "&c=" + encodeURIComponent(JSON.stringify({ cmd: "popup-ready" })));
 </script>
 </body>

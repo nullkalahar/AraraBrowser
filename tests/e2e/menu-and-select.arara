@@ -1,0 +1,18 @@
+# Abre o menu principal e um <select>; captura cada estado.
+# Uso: arara --no-restore --script tests/e2e/menu-and-select.arara
+wait 4
+click 1255 61                       # botão ☰
+wait 1
+screenshot target/e2e/menu.png
+click 600 300                       # fora do menu: fecha
+wait 1
+navigate @/tests/pages/select.html
+wait 3
+click 60 190                        # abre o <select>
+wait 1.5
+screenshot target/e2e/select-open.png
+click 80 283                        # escolhe "Goiaba"
+wait 1.5
+screenshot target/e2e/select-chosen.png
+wait 1
+quit

@@ -57,11 +57,16 @@ jobs:
           xvfb-run -a ./target/release/arara --no-restore --single-process \
             --screenshot smoke.png --screenshot-delay 10 arara://about/
           test -s smoke.png
+      - name: Roteiros de ponta a ponta
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1280x900x24" tests/e2e/run.sh ./target/release/arara
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
-          name: smoke-screenshot
-          path: smoke.png
+          name: capturas
+          path: |
+            smoke.png
+            target/e2e/*.png
 
   supply-chain:
     name: Cadeia de suprimentos
