@@ -286,8 +286,8 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 | Testes unitários (núcleo + app) | ✅ | `cargo test --workspace` |
 | Testes de ponta a ponta com capturas | ✅ | `tests/e2e/`, `--script` |
 | ADRs iniciais | ✅ | `docs/adr/` |
-| Painel de compat top-1.000 e WPT no CI | ⬜ | — |
-| Bancada de benchmarks | ⬜ | — |
+| Painel de compatibilidade (lista de sites, estado, tempo, capturas) | 🟡 30 sites; meta top-1.000 e WPT | `tools/compat.py`, `.github/workflows/nightly.yml` |
+| Bancada de desempenho com linha de base | ✅ | `tools/bench.py`, `tests/bench/` |
 | Negociações (Widevine, Safe Browsing, busca) | ⬜ | ação de negócio, fora do código |
 
 ### Fase 1 — Núcleo do navegador
@@ -321,14 +321,17 @@ contribuir upstream ou manter patches via `[patch.crates-io]` (ADR 0001).
 - O .app assinado com runtime endurecido precisa da permissão `allow-jit`
   (`tools/macos-entitlements.plist`); sem ela o JIT do SpiderMonkey falha em
   todo processo de conteúdo e as páginas ficam em branco.
-- Ao sair depois de usar WebGL, o Servo 0.8 registra um panic do `surfman`
-  (contexto GL não destruído) na thread de WebGL. Não afeta o uso; é do motor.
+- O panic do `surfman` ao sair depois de usar WebGL vinha da ordem de destruição
+  do `Browser` (contextos GL antes do Servo); corrigido reordenando os campos.
+- User-Agent: o Servo 0.8 envia um UA de Firefox, que os sites com detecção de
+  navegador tratam bem. Intervenções por site (UA de Chrome só onde necessário)
+  exigem API de UA por webview, que o Servo 0.8 não tem.
 
 ## 12. Próximos passos
 
 1. Sandbox estágio 2 no macOS (`deny default`), seccomp no Linux, AppContainer no Windows.
 2. Downloads e "localizar na página" (exigem trabalho no Servo).
-3. Painel de compatibilidade: top-1.000 com capturas diárias via `--screenshot`.
+3. Painel de compatibilidade: ampliar para o top-1.000 e integrar o WPT.
 4. Servidor de lançamentos, chave de produção offline e instalação silenciosa; envio de relatórios de travamento com consentimento.
 5. Empacotamento Windows (MSIX) e Linux (Flatpak).
 6. **Disco:** o projeto está num SSD externo USB (`/Volumes/S_NAS`, APFS).
