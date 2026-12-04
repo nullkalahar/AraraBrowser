@@ -458,8 +458,9 @@ mod imp {
                 libc::MS_NOSUID | libc::MS_NODEV,
                 Some("mode=0700,size=1m"),
             )?;
-            let root = base.join("raiz");
-            std::fs::create_dir(&root)?;
+            // A nova raiz é o próprio tmpfs: `pivot_root` exige que ela seja um
+            // ponto de montagem (uma subpasta dele dá EINVAL).
+            let root = base.to_path_buf();
 
             for d in RO_DIRS.iter().map(Path::new).filter(|d| d.is_dir()) {
                 bind(d, &target(&root, d, true)?, true)?;

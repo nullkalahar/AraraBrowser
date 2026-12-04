@@ -30,7 +30,8 @@ do estágio 1. Por isso a sandbox entra antes de qualquer thread ser criada.
 Com os namespaces disponíveis, entra também um **namespace de montagem**
 (`CLONE_NEWNS`):
 - mapeia o próprio uid/gid e torna `/` privado;
-- monta um tmpfs em `/tmp` e cria ali uma raiz com, em somente leitura,
+- monta um tmpfs em `/tmp`, que vira a nova raiz (o `pivot_root` exige um
+  ponto de montagem; uma subpasta dava EINVAL, achado no CI), com, em somente leitura,
   `/usr`, `/lib*`, `/opt`, `/etc/fonts`, o cache do fontconfig,
   `/etc/ld.so.cache`, `/etc/localtime`, `/proc` e a pasta do executável.
   Ficam graváveis só `/dev/null`, `/dev/zero`, `/dev/random`, `/dev/urandom`

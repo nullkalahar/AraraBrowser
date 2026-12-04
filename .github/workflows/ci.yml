@@ -58,7 +58,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libx11-dev libxkbcommon-dev libxcursor-dev libxrandr-dev \
             libxi-dev libegl1-mesa-dev libgl1-mesa-dri libfontconfig1-dev libfreetype6-dev \
-            libharfbuzz-dev xvfb clang
+            libharfbuzz-dev xvfb clang libclang-dev
+          # O bindgen (mozangle) precisa do libclang da mesma versão dos headers
+          # do clang instalado; a imagem traz outros LLVM.
+          echo "LIBCLANG_PATH=$(dirname "$(readlink -f "$(command -v clang)")")/../lib" >> "$GITHUB_ENV"
+      # A STL do Visual Studio da imagem exige um Clang mais novo que o da
+      # imagem; o bindgen só lê os headers para gerar tipos, então a checagem
+      # de versão pode ser desligada (define oficial da Microsoft).
+      - name: Bindgen com a STL do Visual Studio (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "BINDGEN_EXTRA_CLANG_ARGS=-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> "$GITHUB_ENV"
       # Libera user namespaces sem privilégio (Ubuntu 24.04 restringe por
       # AppArmor) para os testes exercitarem a sandbox completa: rede e
       # arquivos isolados nos processos de conteúdo.
