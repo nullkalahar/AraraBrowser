@@ -55,6 +55,8 @@ pub struct CssRect {
 }
 
 /// De onde veio o pop-up.
+// `EmbedderControl` é do Servo e grande; há no máximo um pop-up por vez.
+#[allow(clippy::large_enum_variant)]
 pub enum PopupSource {
     /// Controle pedido pela página (via motor).
     Engine(EmbedderControl),
@@ -82,6 +84,7 @@ pub struct Viewport {
 impl Popup {
     /// Cria o pop-up para um controle. `None` para controles tratados de
     /// outra forma (seletor de arquivo, cor, IME).
+    #[allow(clippy::result_large_err)] // devolve o controle intacto, sem cópia
     pub fn for_control(
         control: EmbedderControl,
         vp: Viewport,
@@ -299,10 +302,8 @@ impl Popup {
         };
         match control {
             EmbedderControl::SelectElement(mut select) => {
-                if ok {
-                    if let Some(id) = choice {
-                        select.select(vec![id]);
-                    }
+                if ok && let Some(id) = choice {
+                    select.select(vec![id]);
                 }
                 select.submit();
             },

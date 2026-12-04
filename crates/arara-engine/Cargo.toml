@@ -4,6 +4,7 @@ description = "Camada única de acesso ao motor Servo"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 
 [dependencies]
 # Servidor WebDriver do Servo (patch: só em 127.0.0.1; ver patches/README.md).

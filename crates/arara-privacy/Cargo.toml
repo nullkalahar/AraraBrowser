@@ -4,6 +4,7 @@ description = "Bloqueio de anúncios e rastreadores (motor adblock-rust, compat�
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 
 [dependencies]
 # Sem "single-thread": o motor é construído em segundo plano e enviado à thread principal.

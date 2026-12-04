@@ -4,6 +4,7 @@ description = "Motor do AraraShield: bloqueio por domínio com categorias (anún
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 
 [dependencies]
 url.workspace = true

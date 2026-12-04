@@ -55,6 +55,8 @@ pub struct AraraProtocol {
 }
 
 impl AraraProtocol {
+    // Cada parâmetro é um serviço compartilhado distinto; um struct só os renomearia.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         token: String,
         channel: UiChannel,
@@ -150,10 +152,10 @@ impl AraraProtocol {
                     return Reply::forbidden();
                 }
                 let status = self.updates.lock().map(|s| s.clone()).unwrap_or_default();
-                if let crate::updates::UpdateStatus::Ready(update) = status {
-                    if let Err(e) = crate::updates::open_installer(&update) {
-                        tracing::error!("não foi possível abrir o instalador: {e}");
-                    }
+                if let crate::updates::UpdateStatus::Ready(update) = status
+                    && let Err(e) = crate::updates::open_installer(&update)
+                {
+                    tracing::error!("não foi possível abrir o instalador: {e}");
                 }
                 Reply::redirect_page("arara://about/")
             },
@@ -233,10 +235,10 @@ impl AraraProtocol {
                     if !s.shield_allow.contains(&host) {
                         s.shield_allow.push(host);
                     }
-                    if let Some(path) = &self.settings_path {
-                        if let Err(e) = s.save(path) {
-                            tracing::error!("não foi possível salvar as configurações: {e}");
-                        }
+                    if let Some(path) = &self.settings_path
+                        && let Err(e) = s.save(path)
+                    {
+                        tracing::error!("não foi possível salvar as configurações: {e}");
                     }
                 }
                 self.notify(UiMessage::Ui(crate::ui::UiAction::SettingsChanged));
@@ -256,10 +258,10 @@ impl AraraProtocol {
                     Some("week") => now_secs() - 7 * 86_400,
                     _ => 0,
                 };
-                if let Some(store) = &self.store {
-                    if let Ok(store) = store.lock() {
-                        let _ = store.clear_history_since(since);
-                    }
+                if let Some(store) = &self.store
+                    && let Ok(store) = store.lock()
+                {
+                    let _ = store.clear_history_since(since);
                 }
                 self.notify(UiMessage::Ui(crate::ui::UiAction::ClearBrowsingData { since }));
                 Reply::redirect_page("arara://settings/?msg=limpo")
@@ -271,10 +273,10 @@ impl AraraProtocol {
     fn save_settings(&self, url: &Url) {
         let checked = |k: &str| query(url, k).is_some_and(|v| v == "on");
         let Ok(mut s) = self.settings.lock() else { return };
-        if let Some(engine) = query(url, "engine") {
-            if self.engines.iter().any(|e| e.keyword == engine) {
-                s.search_engine = engine;
-            }
+        if let Some(engine) = query(url, "engine")
+            && self.engines.iter().any(|e| e.keyword == engine)
+        {
+            s.search_engine = engine;
         }
         s.shield_enabled = checked("shield");
         s.https_only = checked("https_only");
@@ -300,10 +302,10 @@ impl AraraProtocol {
         };
         s.shield_allow = domains("shield_allow");
         s.shield_deny = domains("shield_deny");
-        if let Some(path) = &self.settings_path {
-            if let Err(e) = s.save(path) {
-                tracing::error!("não foi possível salvar as configurações: {e}");
-            }
+        if let Some(path) = &self.settings_path
+            && let Err(e) = s.save(path)
+        {
+            tracing::error!("não foi possível salvar as configurações: {e}");
         }
         drop(s);
         self.notify(UiMessage::Ui(crate::ui::UiAction::SettingsChanged));
@@ -928,32 +930,6 @@ fn format_time(secs: i64) -> String {
     format!("{d:02}/{m:02}/{y} {:02}:{:02}", rem / 3600, (rem % 3600) / 60)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn escapes_html() {
-        assert_eq!(
-            escape(r#"<a href="x">'&'</a>"#),
-            "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;"
-        );
-    }
-
-    #[test]
-    fn formats_dates() {
-        assert_eq!(format_time(0), "01/01/1970 00:00");
-        assert_eq!(format_time(1_764_850_000), "04/12/2025 12:06");
-    }
-
-    #[test]
-    fn token_compare() {
-        assert!(constant_time_eq(b"abc", b"abc"));
-        assert!(!constant_time_eq(b"abc", b"abd"));
-        assert!(!constant_time_eq(b"abc", b"ab"));
-    }
-}
-
 fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if bytes < 1024 {
@@ -1000,5 +976,31 @@ fn open_folder(dir: &std::path::Path) {
     };
     if let Err(e) = std::process::Command::new(program).arg(dir).spawn() {
         tracing::warn!("não foi possível abrir a pasta: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escapes_html() {
+        assert_eq!(
+            escape(r#"<a href="x">'&'</a>"#),
+            "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;"
+        );
+    }
+
+    #[test]
+    fn formats_dates() {
+        assert_eq!(format_time(0), "01/01/1970 00:00");
+        assert_eq!(format_time(1_764_850_000), "04/12/2025 12:06");
+    }
+
+    #[test]
+    fn token_compare() {
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"ab"));
     }
 }

@@ -98,6 +98,10 @@ pub struct UiTab {
     pub pinned: bool,
 }
 
+fn one() -> i32 {
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,8 +149,4 @@ mod tests {
         assert!(json.contains(r#""canBack":true"#));
         assert!(json.contains(r#""displayUrl":"""#));
     }
-}
-
-fn one() -> i32 {
-    1
 }

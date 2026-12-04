@@ -19,7 +19,10 @@ fn main() {
         && read_flag("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").as_deref() != Some("1");
 
     let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
-    assert!(std::fs::metadata(manifest).is_ok(), "antes da sandbox o projeto é visível");
+    assert!(
+        std::fs::metadata(manifest).is_ok(),
+        "antes da sandbox o projeto é visível"
+    );
     let before = interfaces();
     arara_sandbox::enter_content_sandbox().expect("o SO deve aceitar a sandbox");
     let after = interfaces();
@@ -35,9 +38,18 @@ fn main() {
             "num namespace de rede novo só existe a loopback: {after:?}"
         );
         // Namespace de montagem: só o sistema em somente leitura.
-        assert!(std::fs::metadata(manifest).is_err(), "o projeto não deveria estar visível");
-        assert!(std::fs::metadata("/etc/passwd").is_err(), "/etc/passwd não deveria estar visível");
-        assert!(std::fs::read_dir("/usr/lib").is_ok(), "/usr/lib precisa continuar legível");
+        assert!(
+            std::fs::metadata(manifest).is_err(),
+            "o projeto não deveria estar visível"
+        );
+        assert!(
+            std::fs::metadata("/etc/passwd").is_err(),
+            "/etc/passwd não deveria estar visível"
+        );
+        assert!(
+            std::fs::read_dir("/usr/lib").is_ok(),
+            "/usr/lib precisa continuar legível"
+        );
         let mut buf = [0u8; 8];
         use std::io::Read;
         std::fs::File::open("/dev/urandom")

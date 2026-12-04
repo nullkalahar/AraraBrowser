@@ -198,18 +198,14 @@ impl WebViewDelegate for ContentDelegate {
             changed = true;
         }
         // Navegações de topo perdem parâmetros de rastreamento (utm_*, fbclid…).
-        if strip {
-            if let Some(clean) = arara_privacy::strip_tracking_params(&target) {
-                target = clean;
-                changed = true;
-            }
+        if strip && let Some(clean) = arara_privacy::strip_tracking_params(&target) {
+            target = clean;
+            changed = true;
         }
         // Modo só-HTTPS: promove http:// (exceto endereços locais).
-        if https_only {
-            if let Some(upgraded) = arara_net::https_first::HttpsFirst::new(true).upgrade(&target) {
-                target = upgraded;
-                changed = true;
-            }
+        if https_only && let Some(upgraded) = arara_net::https_first::HttpsFirst::new(true).upgrade(&target) {
+            target = upgraded;
+            changed = true;
         }
         if changed {
             request.deny();

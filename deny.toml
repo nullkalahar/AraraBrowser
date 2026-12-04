@@ -5,6 +5,21 @@ all-features = false
 [advisories]
 # Vulnerabilidades conhecidas (RustSec) quebram o build.
 yanked = "deny"
+# Exceções revistas uma a uma. Cada uma vem de uma versão travada pelo Servo
+# 0.8, sem correção que caiba; rever a cada atualização do motor.
+ignore = [
+  # rsa (Marvin): sem versão corrigida em lugar nenhum; o servo-script-webcrypto
+  # trava =0.10.0-rc.19. Só afeta RSA de chave privada no WebCrypto, em que a
+  # página controla a chave; a chave nunca é do usuário nem do Arara.
+  { id = "RUSTSEC-2023-0071", reason = "sem correção; travado pelo Servo (WebCrypto)" },
+  # libsqlite3-sys (SQLite < 3.54): rusqlite 0.38 do servo-net trava ^0.36.
+  # Exige abrir um banco e um -wal escritos por terceiro; o Arara só abre os
+  # do próprio perfil.
+  { id = "RUSTSEC-2026-0459", reason = "travado pelo servo-net; só bancos do perfil" },
+  # cookie 0.16 (nonce de cookie privado após fork): vem do webdriver 0.54, sem
+  # o recurso "private" ligado, então o código afetado não é compilado.
+  { id = "RUSTSEC-2026-0594", reason = "cookie 0.16 sem o recurso private" },
+]
 
 [licenses]
 # Licenças compatíveis com distribuir o navegador sob MPL-2.0.

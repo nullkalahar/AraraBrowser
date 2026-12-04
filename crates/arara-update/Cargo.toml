@@ -4,6 +4,7 @@ description = "Atualizador assinado: manifesto Ed25519, verificação de versão
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 
 [dependencies]
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }

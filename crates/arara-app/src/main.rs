@@ -298,10 +298,12 @@ impl App {
         let _ = window_ctx.make_current();
 
         // Motor.
-        let mut opts = Opts::default();
-        opts.multiprocess = !args.single_process;
-        opts.config_dir = Some(profile.engine_data_dir());
-        opts.temporary_storage = args.private;
+        let opts = Opts {
+            multiprocess: !args.single_process,
+            config_dir: Some(profile.engine_data_dir()),
+            temporary_storage: args.private,
+            ..Opts::default()
+        };
         let mut prefs = servo::Preferences::default();
         if devtools.enabled {
             prefs.devtools_server_enabled = true;
@@ -534,13 +536,13 @@ fn main() {
     drop(app);
     if private {
         let dir = private_dir(std::process::id());
-        if let Err(e) = std::fs::remove_dir_all(&dir) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                eprintln!(
-                    "Arara: não foi possível apagar os dados privativos em {}: {e}",
-                    dir.display()
-                );
-            }
+        if let Err(e) = std::fs::remove_dir_all(&dir)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!(
+                "Arara: não foi possível apagar os dados privativos em {}: {e}",
+                dir.display()
+            );
         }
     }
     // Atualização pronta: instala depois que este processo terminar.

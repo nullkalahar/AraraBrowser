@@ -6,6 +6,8 @@ members = ["crates/*"]
 version = "0.1.0"
 edition = "2024"
 license = "MPL-2.0"
+# Nada daqui vai para o crates.io.
+publish = false
 
 [workspace.dependencies]
 servo = { version = "=0.8.0", default-features = false, features = ["bundled", "clipboard", "js_jit", "multiprocess", "devtools", "subtlecrypto", "webgl"] }

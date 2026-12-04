@@ -4,6 +4,7 @@ description = "Binário principal do Arara Browser"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 
 [[bin]]
 name = "arara"

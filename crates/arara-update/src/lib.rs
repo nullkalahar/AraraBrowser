@@ -258,7 +258,9 @@ fn agent() -> ureq::Agent {
 /// HTTPS; HTTP só para um servidor na própria máquina (testes locais). A
 /// assinatura e o SHA-256 valem igual nos dois casos.
 pub fn allowed_url(url: &str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:")
+    url.starts_with("https://")
+        || url.starts_with("http://127.0.0.1:")
+        || url.starts_with("http://localhost:")
 }
 
 /// Baixa via HTTPS com teto de tamanho. Requer o provedor rustls instalado.

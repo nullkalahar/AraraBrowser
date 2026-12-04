@@ -304,11 +304,11 @@ impl Browser {
                     if session.crashed() {
                         tracing::warn!("a sessão anterior terminou de forma inesperada; restaurando abas");
                     }
-                    if let Some(window) = session.windows.first() {
-                        if !window.tabs.is_empty() {
-                            self.tabs = window.restore();
-                            self.pending_load = self.tabs.tabs().iter().map(|t| t.id).collect();
-                        }
+                    if let Some(window) = session.windows.first()
+                        && !window.tabs.is_empty()
+                    {
+                        self.tabs = window.restore();
+                        self.pending_load = self.tabs.tabs().iter().map(|t| t.id).collect();
                     }
                 },
                 Ok(None) => {},
@@ -330,10 +330,10 @@ impl Browser {
 
     /// Marca a interface como pronta; na primeira vez, registra a métrica de início.
     fn set_ui_ready(&mut self) {
-        if !self.ui_ready {
-            if let Some(start) = crate::STARTED.get() {
-                tracing::info!(target: "arara::metrics", "interface_pronta_ms={}", start.elapsed().as_millis());
-            }
+        if !self.ui_ready
+            && let Some(start) = crate::STARTED.get()
+        {
+            tracing::info!(target: "arara::metrics", "interface_pronta_ms={}", start.elapsed().as_millis());
         }
         self.ui_ready = true;
     }
@@ -722,10 +722,10 @@ impl Browser {
     fn persist_settings(&self, f: impl FnOnce(&mut Settings)) {
         let Ok(mut s) = self.settings.lock() else { return };
         f(&mut s);
-        if let Some(path) = &self.settings_path {
-            if let Err(e) = s.save(path) {
-                tracing::error!("não foi possível salvar as configurações: {e}");
-            }
+        if let Some(path) = &self.settings_path
+            && let Err(e) = s.save(path)
+        {
+            tracing::error!("não foi possível salvar as configurações: {e}");
         }
     }
 
@@ -861,10 +861,11 @@ impl Browser {
                 if let Some(id) = self.by_webview.get(&wv).copied() {
                     let title = title.unwrap_or_default();
                     self.tabs.update(id, |t| t.title = title.clone());
-                    if let Some(url) = self.tabs.get(id).and_then(|t| t.url.clone()) {
-                        if !self.private && !title.is_empty() {
-                            let _ = self.store.set_title(&url, &title);
-                        }
+                    if let Some(url) = self.tabs.get(id).and_then(|t| t.url.clone())
+                        && !self.private
+                        && !title.is_empty()
+                    {
+                        let _ = self.store.set_title(&url, &title);
                     }
                     self.update_window_title();
                     self.mark_changed();
@@ -901,15 +902,15 @@ impl Browser {
                 self.mark_changed();
             },
             EngineEvent::HistoryChanged(wv) => {
-                if let Some(id) = self.by_webview.get(&wv).copied() {
-                    if let Some(w) = self.webviews.get(&id) {
-                        let (back, fwd) = (w.can_go_back(), w.can_go_forward());
-                        self.tabs.update(id, |t| {
-                            t.can_go_back = back;
-                            t.can_go_forward = fwd;
-                        });
-                        self.mark_changed();
-                    }
+                if let Some(id) = self.by_webview.get(&wv).copied()
+                    && let Some(w) = self.webviews.get(&id)
+                {
+                    let (back, fwd) = (w.can_go_back(), w.can_go_forward());
+                    self.tabs.update(id, |t| {
+                        t.can_go_back = back;
+                        t.can_go_forward = fwd;
+                    });
+                    self.mark_changed();
                 }
             },
             EngineEvent::Download { webview, url, name } => self.start_download(webview, url, name),
@@ -1294,13 +1295,13 @@ impl Browser {
         self.window_ctx.prepare_for_rendering();
         let gl = self.window_ctx.glow_gl_api();
         // Coordenadas OpenGL: origem no canto inferior esquerdo.
-        if self.active_webview().is_some() {
-            if let Some(blit) = self.content_ctx.render_to_parent_callback() {
-                blit(
-                    &gl,
-                    Rect::new(Point2D::new(0, 0), Size2D::new(w, (h - toolbar).max(1))),
-                );
-            }
+        if self.active_webview().is_some()
+            && let Some(blit) = self.content_ctx.render_to_parent_callback()
+        {
+            blit(
+                &gl,
+                Rect::new(Point2D::new(0, 0), Size2D::new(w, (h - toolbar).max(1))),
+            );
         }
         // A UI é desenhada por último: a lista de sugestões fica sobre o conteúdo.
         if let Some(blit) = self.ui_ctx.render_to_parent_callback() {

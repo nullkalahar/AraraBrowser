@@ -4,6 +4,7 @@ description = "Gerenciador de downloads do Arara"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 
 [dependencies]
 url.workspace = true

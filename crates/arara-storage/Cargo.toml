@@ -4,6 +4,7 @@ description = "Histórico e favoritos persistentes (SQLite) com ranqueamento por
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 
 [dependencies]
 rusqlite.workspace = true
