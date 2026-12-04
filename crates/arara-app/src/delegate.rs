@@ -48,6 +48,7 @@ pub struct ContentDelegate {
     pub content_ctx: Rc<OffscreenRenderingContext>,
     pub hidpi: f32,
     pub blocked_total: Arc<AtomicU64>,
+    pub settings: Arc<std::sync::Mutex<arara_core::Settings>>,
     pub me: RefCell<Weak<ContentDelegate>>,
 }
 
@@ -121,15 +122,33 @@ impl WebViewDelegate for ContentDelegate {
     }
 
     fn request_navigation(&self, webview: WebView, request: NavigationRequest) {
+        let (strip, https_only) = self
+            .settings
+            .lock()
+            .map(|s| (s.strip_tracking_params, s.https_only))
+            .unwrap_or((true, false));
+        let mut target = request.url.clone();
+        let mut changed = false;
         // Navegações de topo perdem parâmetros de rastreamento (utm_*, fbclid…).
-        if self.shield.borrow().enabled() {
-            if let Some(clean) = arara_privacy::strip_tracking_params(&request.url) {
-                request.deny();
-                self.push(EngineEvent::Redirect(webview.id(), clean));
-                return;
+        if strip {
+            if let Some(clean) = arara_privacy::strip_tracking_params(&target) {
+                target = clean;
+                changed = true;
             }
         }
-        request.allow();
+        // Modo só-HTTPS: promove http:// (exceto endereços locais).
+        if https_only {
+            if let Some(upgraded) = arara_net::https_first::HttpsFirst::new(true).upgrade(&target) {
+                target = upgraded;
+                changed = true;
+            }
+        }
+        if changed {
+            request.deny();
+            self.push(EngineEvent::Redirect(webview.id(), target));
+        } else {
+            request.allow();
+        }
     }
 
     fn request_create_new(&self, parent: WebView, request: CreateNewWebViewRequest) {

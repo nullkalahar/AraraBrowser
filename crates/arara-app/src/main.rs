@@ -16,7 +16,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc;
 
-use arara_core::Profile;
+use std::sync::Mutex;
+
+use arara_core::{Profile, Settings};
 use arara_net::SearchEngine;
 use arara_privacy::Shield;
 use arara_storage::Store;
@@ -133,12 +135,20 @@ impl App {
             None => None,
         };
 
+        // Configurações.
+        let settings_path = (!args.private).then(|| profile.settings_file());
+        let settings = settings_path.as_deref().map(Settings::load).unwrap_or_default();
+
         // Proteção.
         let lists_dir = profile.dir.join("filter-lists");
-        let shield = Shield::new(Some(&lists_dir));
-        tracing::info!("proteção ativa com {} regras", shield.rule_count());
+        let mut shield = Shield::new(Some(&lists_dir));
+        shield.set_enabled(settings.shield_enabled);
+        shield.set_disabled_sites(settings.shield_disabled_sites.iter().cloned());
+        tracing::info!("proteção com {} regras (ativa: {})", shield.rule_count(), shield.enabled());
         let shield = Rc::new(RefCell::new(shield));
         let engines = SearchEngine::defaults();
+        let restore_session = !args.no_restore && settings.restore_session;
+        let settings = Arc::new(Mutex::new(settings));
         let blocked_total = Arc::new(AtomicU64::new(0));
 
         // Canal UI → núcleo.
@@ -159,6 +169,8 @@ impl App {
                     protocol_store,
                     engines.clone(),
                     blocked_total.clone(),
+                    settings.clone(),
+                    settings_path.clone(),
                 ),
             )
             .map_err(|e| format!("{e:?}"))?;
@@ -205,12 +217,13 @@ impl App {
             profile,
             private: args.private,
             initial_urls,
-            restore_session: !args.no_restore,
+            restore_session,
             screenshot: args.screenshot.clone().map(|p| {
                 (p, std::time::Instant::now() + std::time::Duration::from_secs(args.screenshot_delay.max(1)))
             }),
         };
-        Ok(Browser::new(window, servo, window_ctx, config, store, shield, engines, ui_rx, blocked_total))
+        let shared = browser::Shared { store, shield, engines, settings, settings_path, blocked_total };
+        Ok(Browser::new(window, servo, window_ctx, config, shared, ui_rx))
     }
 }
 

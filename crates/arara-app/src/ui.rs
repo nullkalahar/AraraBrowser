@@ -27,6 +27,10 @@ pub enum UiAction {
     UiFocus,
     FocusContent,
     ShieldToggle,
+    /// As configurações mudaram (enviado pela página `arara://settings`).
+    SettingsChanged,
+    /// Limpar dados de navegação desde `since` (segundos Unix; 0 = tudo).
+    ClearBrowsingData { since: i64 },
     /// A webview de pop-ups terminou de carregar.
     PopupReady,
     /// Resposta a um pop-up (`<select>`, menu de contexto ou diálogo).

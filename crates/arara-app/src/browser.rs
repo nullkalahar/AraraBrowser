@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::Receiver;
 
-use arara_core::{Command, Profile, Session, Shortcut, Tab, TabId, TabStrip, WindowSnapshot};
+use std::sync::Mutex;
+
+use arara_core::{Command, Profile, Session, Settings, Shortcut, Tab, TabId, TabStrip, WindowSnapshot};
 use arara_net::{OmniboxInput, SearchEngine};
 use arara_privacy::Shield;
 use arara_storage::Store;
@@ -45,6 +47,16 @@ pub struct BrowserConfig {
     pub screenshot: Option<(std::path::PathBuf, std::time::Instant)>,
 }
 
+/// Estado compartilhado criado na inicialização.
+pub struct Shared {
+    pub store: Store,
+    pub shield: Rc<RefCell<Shield>>,
+    pub engines: Vec<SearchEngine>,
+    pub settings: Arc<Mutex<Settings>>,
+    pub settings_path: Option<std::path::PathBuf>,
+    pub blocked_total: Arc<AtomicU64>,
+}
+
 pub struct Browser {
     window: Rc<Window>,
     servo: Servo,
@@ -76,6 +88,8 @@ pub struct Browser {
     store: Store,
     shield: Rc<RefCell<Shield>>,
     engines: Vec<SearchEngine>,
+    settings: Arc<Mutex<Settings>>,
+    settings_path: Option<std::path::PathBuf>,
     private: bool,
 
     modifiers: ModifiersState,
@@ -89,18 +103,15 @@ pub struct Browser {
 }
 
 impl Browser {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         window: Rc<Window>,
         servo: Servo,
         window_ctx: Rc<WindowRenderingContext>,
         config: BrowserConfig,
-        store: Store,
-        shield: Rc<RefCell<Shield>>,
-        engines: Vec<SearchEngine>,
+        shared: Shared,
         ui_messages: Receiver<UiMessage>,
-        blocked_total: Arc<AtomicU64>,
     ) -> Self {
+        let Shared { store, shield, engines, settings, settings_path, blocked_total } = shared;
         let size = window.inner_size();
         let hidpi = window.scale_factor() as f32;
         let ui_h = (TOOLBAR_CSS_HEIGHT * hidpi).round() as u32;
@@ -137,6 +148,7 @@ impl Browser {
             content_ctx: content_ctx.clone(),
             hidpi,
             blocked_total,
+            settings: settings.clone(),
             me: RefCell::new(Weak::new()),
         });
         *content_delegate.me.borrow_mut() = Rc::downgrade(&content_delegate);
@@ -166,6 +178,8 @@ impl Browser {
             store,
             shield,
             engines,
+            settings,
+            settings_path,
             private: config.private,
             modifiers: ModifiersState::empty(),
             cursor: PhysicalPosition::new(0.0, 0.0),
@@ -176,6 +190,7 @@ impl Browser {
             quit_requested: false,
             screenshot: config.screenshot,
         };
+        browser.apply_settings();
         browser.open_initial_tabs(config.initial_urls, config.restore_session);
         browser
     }
@@ -468,7 +483,10 @@ impl Browser {
             Command::ShowHistory => {
                 self.open_tab(Url::parse("arara://history/").ok(), true);
             },
-            Command::ShowBookmarks | Command::ShowDownloads | Command::ShowSettings => {
+            Command::ShowSettings => {
+                self.open_tab(Url::parse("arara://settings/").ok(), true);
+            },
+            Command::ShowBookmarks | Command::ShowDownloads => {
                 self.open_tab(Url::parse("arara://about/").ok(), true);
             },
             Command::Find | Command::Print | Command::ToggleDevTools => {
@@ -492,13 +510,56 @@ impl Browser {
         self.ui_dirty = true;
     }
 
+    /// Aplica as configurações atuais (na inicialização e quando mudam).
+    fn apply_settings(&mut self) {
+        let s = match self.settings.lock() {
+            Ok(s) => s.clone(),
+            Err(_) => return,
+        };
+        // O buscador escolhido vai para o início da lista (é o padrão da omnibox).
+        if let Some(pos) = self.engines.iter().position(|e| e.keyword == s.search_engine) {
+            let engine = self.engines.remove(pos);
+            self.engines.insert(0, engine);
+        }
+        self.shield.borrow_mut().set_enabled(s.shield_enabled);
+        self.ui_dirty = true;
+    }
+
+    fn persist_settings(&self, f: impl FnOnce(&mut Settings)) {
+        let Ok(mut s) = self.settings.lock() else { return };
+        f(&mut s);
+        if let Some(path) = &self.settings_path {
+            if let Err(e) = s.save(path) {
+                tracing::error!("não foi possível salvar as configurações: {e}");
+            }
+        }
+    }
+
+    fn clear_browsing_data(&mut self, since: i64) {
+        if since == 0 {
+            // "Todo o período": também cookies e armazenamento dos sites.
+            let manager = self.servo.site_data_manager();
+            manager.clear_cookies(None);
+            let sites: Vec<String> =
+                manager.site_data(servo::StorageType::all()).iter().map(|s| s.name().to_owned()).collect();
+            let refs: Vec<&str> = sites.iter().map(String::as_str).collect();
+            manager.clear_site_data(&refs, servo::StorageType::all());
+        }
+        if let Err(e) = self.store.clear_history_since(since) {
+            tracing::error!("erro ao limpar histórico: {e}");
+        }
+        self.ui_dirty = true;
+    }
+
     fn toggle_shield_for_active(&mut self) {
         let Some(url) = self.tabs.active().and_then(|t| t.url.clone()) else { return };
-        {
+        let disabled = {
             let mut shield = self.shield.borrow_mut();
             let on = shield.site_enabled(&url);
             shield.set_site_enabled(&url, !on);
-        }
+            shield.disabled_sites()
+        };
+        self.persist_settings(|s| s.shield_disabled_sites = disabled);
         if let Some(w) = self.active_webview() {
             w.reload();
         }
@@ -673,6 +734,8 @@ impl Browser {
                 UiAction::FocusContent => self.focus_content(),
                 UiAction::ShieldToggle => self.toggle_shield_for_active(),
                 UiAction::PopupReady => self.popup_ready = true,
+                UiAction::SettingsChanged => self.apply_settings(),
+                UiAction::ClearBrowsingData { since } => self.clear_browsing_data(since),
                 UiAction::ControlResponse { ok, choice, value } => {
                     if let Some(popup) = self.popup.take() {
                         popup.respond(ok, choice, value);

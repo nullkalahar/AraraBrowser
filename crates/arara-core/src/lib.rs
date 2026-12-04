@@ -8,9 +8,11 @@
 pub mod command;
 pub mod profile;
 pub mod session;
+pub mod settings;
 pub mod tabs;
 
 pub use command::{Command, Shortcut};
 pub use profile::{Profile, ProfileError};
 pub use session::{Session, SessionError, TabSnapshot, WindowSnapshot};
+pub use settings::Settings;
 pub use tabs::{Tab, TabId, TabStrip};

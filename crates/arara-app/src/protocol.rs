@@ -15,6 +15,9 @@ use std::pin::Pin;
 use std::sync::Mutex;
 use std::sync::mpsc::Sender;
 
+use std::sync::Arc;
+
+use arara_core::Settings;
 use arara_net::SearchEngine;
 use arara_storage::Store;
 use servo::protocol_handler::{
@@ -41,6 +44,8 @@ pub struct AraraProtocol {
     store: Option<Mutex<Store>>,
     engines: Vec<SearchEngine>,
     blocked_total: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    settings: Arc<Mutex<Settings>>,
+    settings_path: Option<std::path::PathBuf>,
 }
 
 impl AraraProtocol {
@@ -50,6 +55,8 @@ impl AraraProtocol {
         store: Option<Store>,
         engines: Vec<SearchEngine>,
         blocked_total: std::sync::Arc<std::sync::atomic::AtomicU64>,
+        settings: Arc<Mutex<Settings>>,
+        settings_path: Option<std::path::PathBuf>,
     ) -> Self {
         AraraProtocol {
             token,
@@ -57,6 +64,15 @@ impl AraraProtocol {
             store: store.map(Mutex::new),
             engines,
             blocked_total,
+            settings,
+            settings_path,
+        }
+    }
+
+    fn notify(&self, msg: UiMessage) {
+        if let Ok(channel) = self.channel.lock() {
+            let _ = channel.sender.send(msg);
+            (channel.wake)();
         }
     }
 
@@ -81,10 +97,7 @@ impl AraraProtocol {
                 let Some(json) = query(url, "c") else { return Reply::bad_request() };
                 match serde_json::from_str::<UiMessage>(&json) {
                     Ok(msg) => {
-                        if let Ok(channel) = self.channel.lock() {
-                            let _ = channel.sender.send(msg);
-                            (channel.wake)();
-                        }
+                        self.notify(msg);
                         Reply::text("ok")
                     },
                     Err(e) => {
@@ -113,8 +126,104 @@ impl AraraProtocol {
                 Reply::html(self.history_page(q.as_deref()))
             },
             ("about", _) => Reply::html(about_page()),
+            ("settings", "" | "/") if is_document => Reply::html(self.settings_page(query(url, "msg").as_deref())),
+            ("settings", "/save") => {
+                if !self.authorized(url) {
+                    return Reply::forbidden();
+                }
+                self.save_settings(url);
+                Reply::redirect_page("arara://settings/?msg=salvo")
+            },
+            ("settings", "/clear") => {
+                if !self.authorized(url) {
+                    return Reply::forbidden();
+                }
+                let since = match query(url, "range").as_deref() {
+                    Some("hour") => now_secs() - 3600,
+                    Some("day") => now_secs() - 86_400,
+                    Some("week") => now_secs() - 7 * 86_400,
+                    _ => 0,
+                };
+                if let Some(store) = &self.store {
+                    if let Ok(store) = store.lock() {
+                        let _ = store.clear_history_since(since);
+                    }
+                }
+                self.notify(UiMessage::Ui(crate::ui::UiAction::ClearBrowsingData { since }));
+                Reply::redirect_page("arara://settings/?msg=limpo")
+            },
             _ => Reply::not_found(),
         }
+    }
+
+    fn save_settings(&self, url: &Url) {
+        let checked = |k: &str| query(url, k).is_some_and(|v| v == "on");
+        let Ok(mut s) = self.settings.lock() else { return };
+        if let Some(engine) = query(url, "engine") {
+            if self.engines.iter().any(|e| e.keyword == engine) {
+                s.search_engine = engine;
+            }
+        }
+        s.shield_enabled = checked("shield");
+        s.https_only = checked("https_only");
+        s.restore_session = checked("restore");
+        s.strip_tracking_params = checked("strip");
+        if let Some(path) = &self.settings_path {
+            if let Err(e) = s.save(path) {
+                tracing::error!("não foi possível salvar as configurações: {e}");
+            }
+        }
+        drop(s);
+        self.notify(UiMessage::Ui(crate::ui::UiAction::SettingsChanged));
+    }
+
+    fn settings_page(&self, msg: Option<&str>) -> String {
+        let s = self.settings.lock().map(|s| s.clone()).unwrap_or_default();
+        let check = |b: bool| if b { "checked" } else { "" };
+        let mut options = String::new();
+        for e in &self.engines {
+            let sel = if e.keyword == s.search_engine { "selected" } else { "" };
+            options.push_str(&format!(
+                r#"<option value="{}" {sel}>{}</option>"#,
+                escape(&e.keyword),
+                escape(&e.name)
+            ));
+        }
+        let notice = match msg {
+            Some("salvo") => r#"<p class="notice">Configurações salvas.</p>"#,
+            Some("limpo") => r#"<p class="notice">Dados de navegação apagados.</p>"#,
+            _ => "",
+        };
+        let token = escape(&self.token);
+        let body = format!(
+            r#"<main><h1>Configurações</h1>{notice}
+<form class="settings" action="arara://settings/save">
+<input type="hidden" name="t" value="{token}">
+<section><h2>Busca</h2>
+<label>Buscador padrão <select name="engine">{options}</select></label></section>
+<section><h2>Privacidade e segurança</h2>
+<label><input type="checkbox" name="shield" {}> Bloquear rastreadores e anúncios</label>
+<label><input type="checkbox" name="strip" {}> Remover parâmetros de rastreamento dos links (utm_*, fbclid…)</label>
+<label><input type="checkbox" name="https_only" {}> Usar sempre HTTPS (modo só-HTTPS)</label></section>
+<section><h2>Ao iniciar</h2>
+<label><input type="checkbox" name="restore" {}> Reabrir as abas da sessão anterior</label></section>
+<button type="submit">Salvar</button>
+</form>
+<form class="settings" action="arara://settings/clear">
+<input type="hidden" name="t" value="{token}">
+<section><h2>Limpar dados de navegação</h2>
+<label>Período <select name="range">
+<option value="hour">Última hora</option><option value="day">Últimas 24 horas</option>
+<option value="week">Últimos 7 dias</option><option value="all">Todo o período</option></select></label>
+<p class="hint">Apaga o histórico do período. "Todo o período" também apaga cookies e dados de sites.</p></section>
+<button type="submit">Limpar dados</button>
+</form></main>"#,
+            check(s.shield_enabled),
+            check(s.strip_tracking_params),
+            check(s.https_only),
+            check(s.restore_session),
+        );
+        page("Configurações", &body)
     }
 
     fn suggest_json(&self, q: &str) -> String {
@@ -270,9 +379,23 @@ impl Reply {
     fn bad_request() -> Self {
         Reply { status: 400, content_type: "text/plain", body: "requisição inválida".into() }
     }
+    /// Página que redireciona (o fetch do Servo não segue `Location` de esquemas próprios).
+    fn redirect_page(to: &str) -> Self {
+        Reply::html(format!(
+            r#"<!DOCTYPE html><meta http-equiv="refresh" content="0;url={0}"><a href="{0}">Continuar</a>"#,
+            escape(to)
+        ))
+    }
     fn not_found() -> Self {
         Reply { status: 404, content_type: "text/plain", body: String::new() }
     }
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 fn query(url: &Url, key: &str) -> Option<String> {

@@ -139,6 +139,17 @@ impl Shield {
         }
     }
 
+    /// Sites (eTLD+1) com a proteção desligada, para persistir nas configurações.
+    pub fn disabled_sites(&self) -> Vec<String> {
+        let mut sites: Vec<_> = self.disabled_sites.iter().cloned().collect();
+        sites.sort();
+        sites
+    }
+
+    pub fn set_disabled_sites(&mut self, sites: impl IntoIterator<Item = String>) {
+        self.disabled_sites = sites.into_iter().collect();
+    }
+
     pub fn site_enabled(&self, page: &Url) -> bool {
         page_site(page).is_none_or(|s| !self.disabled_sites.contains(&s))
     }
