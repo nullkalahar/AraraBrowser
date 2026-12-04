@@ -1,0 +1,79 @@
+! Arara Browser — lista base de proteção (embutida)
+! Bloqueia, em contexto de terceiros, domínios cuja função principal é
+! rastreamento ou publicidade. Listas completas (EasyList, EasyPrivacy,
+! uBlock Origin) são baixadas para o perfil e somadas a esta.
+!
+! --- Analytics / telemetria de terceiros ---
+||google-analytics.com^$third-party
+||googletagmanager.com^$third-party
+||analytics.google.com^$third-party
+||stats.g.doubleclick.net^
+||hotjar.com^$third-party
+||hotjar.io^$third-party
+||mouseflow.com^$third-party
+||fullstory.com^$third-party
+||clarity.ms^$third-party
+||mixpanel.com^$third-party
+||segment.io^$third-party
+||cdn.segment.com^$third-party
+||amplitude.com^$third-party
+||heapanalytics.com^$third-party
+||quantserve.com^
+||scorecardresearch.com^
+||chartbeat.com^$third-party
+||newrelic.com^$third-party
+||nr-data.net^$third-party
+||crazyegg.com^$third-party
+||luckyorange.com^$third-party
+||kissmetrics.io^$third-party
+! --- Redes de anúncios ---
+||doubleclick.net^
+||googlesyndication.com^
+||googleadservices.com^
+||adservice.google.com^
+||adnxs.com^
+||criteo.com^
+||criteo.net^
+||taboola.com^$third-party
+||outbrain.com^$third-party
+||rubiconproject.com^
+||pubmatic.com^
+||openx.net^
+||casalemedia.com^
+||adsrvr.org^
+||amazon-adsystem.com^
+||moatads.com^
+||smartadserver.com^
+||advertising.com^
+||yieldmo.com^
+||sharethrough.com^
+||media.net^$third-party
+||33across.com^
+||teads.tv^$third-party
+||adform.net^
+||bidswitch.net^
+||mathtag.com^
+||demdex.net^
+||everesttech.net^
+! --- Pixels de redes sociais em terceiros ---
+||connect.facebook.net^$third-party
+||facebook.com/tr^$third-party
+||analytics.tiktok.com^
+||ads-twitter.com^
+||static.ads-twitter.com^
+||analytics.twitter.com^
+||px.ads.linkedin.com^
+||snap.licdn.com^$third-party
+||bat.bing.com^$third-party
+||ct.pinterest.com^
+||sc-static.net^$third-party
+! --- Fingerprinting / data brokers ---
+||fingerprintjs.com^$third-party
+||fpjs.io^$third-party
+||bluekai.com^
+||krxd.net^
+||rlcdn.com^
+||tapad.com^
+||agkn.com^
+||exelator.com^
+||addthis.com^$third-party

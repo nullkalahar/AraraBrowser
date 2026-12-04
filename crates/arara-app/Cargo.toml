@@ -1,0 +1,21 @@
+[package]
+name = "arara-app"
+description = "Binário principal do Arara Browser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "arara"
+path = "src/main.rs"
+
+[dependencies]
+arara-engine.workspace = true
+winit.workspace = true
+url.workspace = true
+euclid.workspace = true
+rustls.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

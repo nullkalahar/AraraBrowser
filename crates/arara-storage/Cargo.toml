@@ -1,0 +1,17 @@
+[package]
+name = "arara-storage"
+description = "Histórico e favoritos persistentes (SQLite) com ranqueamento por frecência"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rusqlite.workspace = true
+url.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

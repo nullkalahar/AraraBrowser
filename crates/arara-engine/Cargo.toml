@@ -1,0 +1,15 @@
+[package]
+name = "arara-engine"
+description = "Camada única de acesso ao motor Servo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+servo.workspace = true
+url.workspace = true
+euclid.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

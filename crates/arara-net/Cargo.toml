@@ -1,0 +1,14 @@
+[package]
+name = "arara-net"
+description = "Entrada da omnibox, correção de URLs, HTTPS-First, buscadores e chave de site"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+url.workspace = true
+serde.workspace = true
+psl = "2"
+
+[lints]
+workspace = true
