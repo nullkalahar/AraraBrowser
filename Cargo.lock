@@ -318,6 +318,7 @@ name = "arara-app"
 version = "0.1.0"
 dependencies = [
  "arara-core",
+ "arara-download",
  "arara-engine",
  "arara-net",
  "arara-privacy",
@@ -345,6 +346,19 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "url",
+]
+
+[[package]]
+name = "arara-download"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "percent-encoding",
+ "serde",
+ "tempfile",
+ "tracing",
+ "ureq",
  "url",
 ]
 

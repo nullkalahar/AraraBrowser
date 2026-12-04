@@ -35,6 +35,8 @@ pub struct Settings {
     pub shield_deny: Vec<String>,
     /// Servidor de ferramentas de desenvolvedor (vale ao reiniciar).
     pub devtools_enabled: bool,
+    /// Pasta de downloads; `None` = a pasta padrão do sistema.
+    pub download_dir: Option<String>,
 }
 
 impl Default for Settings {
@@ -53,6 +55,7 @@ impl Default for Settings {
             shield_allow: Vec::new(),
             shield_deny: Vec::new(),
             devtools_enabled: false,
+            download_dir: None,
         }
     }
 }

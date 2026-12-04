@@ -38,6 +38,12 @@ pub enum EngineEvent {
     Redirect(WebViewId, Url),
     UiLoaded,
     ShowControl(WebViewId, servo::EmbedderControl),
+    /// Navegação que é um download: baixar em vez de abrir.
+    Download {
+        webview: WebViewId,
+        url: String,
+        name: Option<String>,
+    },
     /// Resultado de "localizar na página" ("atual/total").
     FindResult(String),
     HideControl(servo::EmbedderControlId),
@@ -226,7 +232,22 @@ impl WebViewDelegate for ContentDelegate {
                     crate::protocol::blocked_page_url(&url, &block)
                 },
                 (None, Some(safe)) => safe,
-                (None, None) => return,
+                (None, None) => {
+                    if let Some((target, name)) = download_target(&url) {
+                        tracing::info!("download: {}", redact(&target));
+                        self.push(EngineEvent::Download {
+                            webview: webview.id(),
+                            url: target,
+                            name,
+                        });
+                        // 204: a navegação termina sem trocar a página atual.
+                        load.intercept(
+                            WebResourceResponse::new(url).status_code(http::StatusCode::NO_CONTENT),
+                        )
+                        .finish();
+                    }
+                    return;
+                },
             };
             // Cancelar e chamar `load()` em seguida perde a nova carga (corrida
             // no Servo 0.8). Em vez disso, respondemos com um documento mínimo
@@ -252,6 +273,31 @@ impl WebViewDelegate for ContentDelegate {
             self.push(EngineEvent::Blocked(webview.id()));
         }
     }
+}
+
+/// A navegação de topo para `url` é um download? Devolve o endereço a baixar
+/// e o nome sugerido. `arara://downloads/start` vem do script que trata
+/// `<a download>` nas páginas (ver `ui/download.js`).
+fn download_target(url: &Url) -> Option<(String, Option<String>)> {
+    if url.scheme() == "arara" && url.host_str() == Some("downloads") && url.path() == "/start" {
+        let get = |k: &str| {
+            url.query_pairs()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| v.into_owned())
+        };
+        let target = get("url")?;
+        let ok = Url::parse(&target).is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "data"));
+        return ok.then(|| (target, get("name").filter(|n| !n.is_empty())));
+    }
+    arara_download::looks_like_download(url).then(|| (url.to_string(), None))
+}
+
+/// Endereço para log, sem parâmetros (podem ter tokens) e sem dados `data:`.
+fn redact(url: &str) -> String {
+    if url.starts_with("data:") {
+        return "data:…".into();
+    }
+    url.split(['?', '#']).next().unwrap_or(url).to_owned()
 }
 
 /// Delegate da webview da interface.

@@ -49,6 +49,7 @@ pub struct AraraProtocol {
     crashes: Option<arara_core::CrashStore>,
     updates: crate::updates::SharedStatus,
     devtools: Arc<crate::devtools::DevtoolsState>,
+    downloads: arara_download::Manager,
 }
 
 impl AraraProtocol {
@@ -63,6 +64,7 @@ impl AraraProtocol {
         crashes: Option<arara_core::CrashStore>,
         updates: crate::updates::SharedStatus,
         devtools: Arc<crate::devtools::DevtoolsState>,
+        downloads: arara_download::Manager,
     ) -> Self {
         AraraProtocol {
             token,
@@ -75,6 +77,7 @@ impl AraraProtocol {
             crashes,
             updates,
             devtools,
+            downloads,
         }
     }
 
@@ -161,6 +164,29 @@ impl AraraProtocol {
             },
             ("bookmarks", _) => Reply::html(self.bookmarks_page()),
             ("devtools", _) => Reply::html(self.devtools_page()),
+            ("downloads", "" | "/") if is_document => Reply::html(self.downloads_page()),
+            ("downloads", action @ ("/cancel" | "/reveal" | "/clear" | "/folder")) => {
+                if !self.authorized(url) {
+                    return Reply::forbidden();
+                }
+                let id: Option<u64> = query(url, "id").and_then(|v| v.parse().ok());
+                let item = id.and_then(|id| self.downloads.list().into_iter().find(|i| i.id == id));
+                match action {
+                    "/cancel" => {
+                        if let Some(id) = id {
+                            self.downloads.cancel(id);
+                        }
+                    },
+                    "/clear" => self.downloads.clear_finished(),
+                    "/reveal" => {
+                        if let Some(path) = item.and_then(|i| i.path).filter(|p| p.exists()) {
+                            reveal(&path);
+                        }
+                    },
+                    _ => open_folder(&self.downloads.dir()),
+                }
+                Reply::redirect_page("arara://downloads/")
+            },
             ("settings", "" | "/") if is_document => {
                 Reply::html(self.settings_page(query(url, "msg").as_deref()))
             },
@@ -328,6 +354,76 @@ impl AraraProtocol {
             check(s.devtools_enabled),
         );
         page("Configurações", &body)
+    }
+
+    fn downloads_page(&self) -> String {
+        use arara_download::State;
+        let items = self.downloads.list();
+        let token = escape(&self.token);
+        let mut rows = String::new();
+        for i in &items {
+            let size = match (i.received, i.total) {
+                (r, Some(t)) if i.state == State::InProgress => {
+                    format!("{} de {}", human_size(r), human_size(t))
+                },
+                (r, _) => human_size(r),
+            };
+            let (status, actions) = match &i.state {
+                State::InProgress => (
+                    format!("Baixando · {size}"),
+                    format!(
+                        r#"<a class="button" href="arara://downloads/cancel?id={}&t={token}">Cancelar</a>"#,
+                        i.id
+                    ),
+                ),
+                State::Done => (
+                    size,
+                    format!(
+                        r#"<a class="button" href="arara://downloads/reveal?id={}&t={token}">Mostrar na pasta</a>"#,
+                        i.id
+                    ),
+                ),
+                State::Failed(e) => (format!("Falhou: {}", escape(e)), String::new()),
+                State::Cancelled => ("Cancelado".to_owned(), String::new()),
+            };
+            let bar = match (i.state == State::InProgress, i.total) {
+                (true, Some(t)) if t > 0 => format!(
+                    r#"<progress max="100" value="{}"></progress>"#,
+                    (i.received * 100 / t).min(100)
+                ),
+                (true, _) => r#"<progress></progress>"#.to_owned(),
+                _ => String::new(),
+            };
+            let source = if i.url.starts_with("data:") {
+                "gerado pela página".to_owned()
+            } else {
+                escape(&i.url)
+            };
+            rows.push_str(&format!(
+                r#"<li class="download"><div><b>{}</b><span class="hint">{source}</span>{bar}<span>{status}</span></div><div>{actions}</div></li>"#,
+                escape(&i.file_name)
+            ));
+        }
+        let active = items.iter().any(|i| i.state == State::InProgress);
+        // Enquanto houver downloads em andamento, a página se atualiza sozinha.
+        let refresh = if active {
+            r#"<meta http-equiv="refresh" content="1">"#
+        } else {
+            ""
+        };
+        let content = if items.is_empty() {
+            r#"<p class="hint">Nenhum download nesta sessão.</p>"#.to_owned()
+        } else {
+            format!(r#"<ul class="downloads">{rows}</ul>"#)
+        };
+        let body = format!(
+            r#"{refresh}<main><h1>Downloads</h1>
+<p class="hint">Salvos em <code>{}</code>.</p>{content}
+<p><a class="button" href="arara://downloads/folder?t={token}">Abrir pasta</a>
+<a class="button" href="arara://downloads/clear?t={token}">Limpar lista</a></p></main>"#,
+            escape(&self.downloads.dir().to_string_lossy()),
+        );
+        page("Downloads", &body)
     }
 
     fn devtools_page(&self) -> String {
@@ -806,5 +902,54 @@ mod tests {
         assert!(constant_time_eq(b"abc", b"abc"));
         assert!(!constant_time_eq(b"abc", b"abd"));
         assert!(!constant_time_eq(b"abc", b"ab"));
+    }
+}
+
+fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut v = bytes as f64;
+    let mut unit = "B";
+    for u in UNITS {
+        if v < 1024.0 {
+            break;
+        }
+        v /= 1024.0;
+        unit = u;
+    }
+    format!("{v:.1} {unit}").replace('.', ",")
+}
+
+/// Mostra o arquivo no gerenciador de arquivos do sistema.
+fn reveal(path: &std::path::Path) {
+    let result = if cfg!(target_os = "macos") {
+        std::process::Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(path)
+            .spawn()
+    } else if cfg!(windows) {
+        let mut arg = std::ffi::OsString::from("/select,");
+        arg.push(path);
+        std::process::Command::new("explorer").arg(arg).spawn()
+    } else {
+        return open_folder(path.parent().unwrap_or(path));
+    };
+    if let Err(e) = result {
+        tracing::warn!("não foi possível mostrar o arquivo: {e}");
+    }
+}
+
+fn open_folder(dir: &std::path::Path) {
+    let program = if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    if let Err(e) = std::process::Command::new(program).arg(dir).spawn() {
+        tracing::warn!("não foi possível abrir a pasta: {e}");
     }
 }

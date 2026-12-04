@@ -65,6 +65,7 @@ pub fn apply_shield_settings(shield: &mut Shield, s: &Settings) {
 
 /// Script de localizar na página (ver `ui/find.js`).
 const FIND_JS: &str = include_str!("../ui/find.js");
+const DOWNLOAD_JS: &str = include_str!("../ui/download.js");
 
 pub enum Background {
     /// Novo bloqueador (listas completas carregadas ou atualizadas).
@@ -82,6 +83,9 @@ pub struct Shared {
     /// `None` na janela privativa (nada vai para o disco).
     pub crashes: Option<arara_core::CrashStore>,
     pub devtools: Arc<crate::devtools::DevtoolsState>,
+    pub downloads: arara_download::Manager,
+    /// Ligado pelo gerenciador quando algum download muda.
+    pub downloads_changed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 // A ordem dos campos é a ordem de destruição e importa: primeiro as webviews,
@@ -126,6 +130,8 @@ pub struct Browser {
     settings_path: Option<std::path::PathBuf>,
     crashes: Option<arara_core::CrashStore>,
     devtools: Arc<crate::devtools::DevtoolsState>,
+    downloads: arara_download::Manager,
+    downloads_changed: Arc<std::sync::atomic::AtomicBool>,
     private: bool,
 
     modifiers: ModifiersState,
@@ -157,6 +163,8 @@ impl Browser {
             blocked_total,
             crashes,
             devtools,
+            downloads,
+            downloads_changed,
         } = shared;
         let size = window.inner_size();
         let hidpi = window.scale_factor() as f32;
@@ -229,6 +237,8 @@ impl Browser {
             content_delegate,
             crashes,
             devtools,
+            downloads,
+            downloads_changed,
             events,
             ui_messages,
             background,
@@ -613,7 +623,7 @@ impl Browser {
                 self.open_tab(Url::parse("arara://about/").ok(), true);
             },
             Command::ShowDownloads => {
-                tracing::info!("downloads ainda não são suportados pelo Servo 0.8");
+                self.open_tab(Url::parse("arara://downloads/").ok(), true);
             },
             Command::Find => self.open_find(),
             Command::ToggleDevTools => {
@@ -627,6 +637,38 @@ impl Browser {
             Command::Quit => self.quit_requested = true,
         }
         self.window.request_redraw();
+    }
+
+    fn start_download(&mut self, webview: servo::WebViewId, url: String, name: Option<String>) {
+        let referrer = self
+            .by_webview
+            .get(&webview)
+            .and_then(|id| self.tabs.get(*id))
+            .and_then(|t| t.url.as_ref())
+            .filter(|u| matches!(u.scheme(), "http" | "https"))
+            .map(|u| u.to_string());
+        // Cookies do site, como numa navegação normal de topo.
+        let cookies = Url::parse(&url)
+            .ok()
+            .filter(|u| matches!(u.scheme(), "http" | "https"))
+            .map(|u| {
+                self.servo
+                    .site_data_manager()
+                    .cookies_for_url(u, servo::CookieSource::HTTP)
+                    .iter()
+                    .map(|c| format!("{}={}", c.name(), c.value()))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })
+            .filter(|c| !c.is_empty());
+        self.downloads.start(arara_download::Request {
+            url,
+            referrer,
+            cookies,
+            user_agent: Some(servo::prefs::get().user_agent.clone()),
+            suggested_name: name,
+        });
+        self.ui_dirty = true;
     }
 
     fn toggle_bookmark(&mut self) {
@@ -718,6 +760,12 @@ impl Browser {
         }
         while let Ok(msg) = self.ui_messages.try_recv() {
             self.handle_ui_message(msg);
+        }
+        if self
+            .downloads_changed
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            self.ui_dirty = true;
         }
         while let Ok(Background::Shield(mut shield)) = self.background.try_recv() {
             // Mantém as escolhas do usuário ao trocar o motor de filtros.
@@ -811,6 +859,9 @@ impl Browser {
                         );
                     }
                     self.record_visit(id);
+                    if let Some(w) = self.webviews.get(&id) {
+                        w.evaluate_javascript(DOWNLOAD_JS, |_| {});
+                    }
                 }
                 self.mark_changed();
             },
@@ -826,6 +877,7 @@ impl Browser {
                     }
                 }
             },
+            EngineEvent::Download { webview, url, name } => self.start_download(webview, url, name),
             EngineEvent::Blocked(wv) => {
                 if let Some(id) = self.by_webview.get(&wv).copied() {
                     self.tabs.update(id, |t| t.blocked_requests += 1);
@@ -989,6 +1041,7 @@ impl Browser {
             ("", None),
             ("Histórico", Some(Command::ShowHistory)),
             ("Favoritos", Some(Command::ShowBookmarks)),
+            ("Downloads", Some(Command::ShowDownloads)),
             ("Reabrir aba fechada", Some(Command::ReopenClosedTab)),
             ("", None),
             ("Aumentar zoom", Some(Command::ZoomIn)),
@@ -1092,7 +1145,27 @@ impl Browser {
             shield_on,
             blocked: active.map(|t| t.blocked_requests).unwrap_or(0),
             private: self.private,
+            downloads: 0,
+            downloads_active: 0,
+            downloads_progress: -1.0,
         };
+        let mut state = state;
+        {
+            let items = self.downloads.list();
+            let active: Vec<_> = items
+                .iter()
+                .filter(|i| i.state == arara_download::State::InProgress)
+                .collect();
+            state.downloads = items.len();
+            state.downloads_active = active.len();
+            let (got, total) = active.iter().fold((0u64, Some(0u64)), |(g, t), i| {
+                (g + i.received, t.zip(i.total).map(|(a, b)| a + b))
+            });
+            state.downloads_progress = match total {
+                Some(t) if t > 0 => got as f64 / t as f64,
+                _ => -1.0,
+            };
+        }
         match serde_json::to_string(&state) {
             Ok(json) => self
                 .ui_webview

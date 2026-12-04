@@ -49,6 +49,8 @@ struct Args {
     script: Option<PathBuf>,
     /// Liga o servidor de ferramentas de desenvolvedor nesta execução.
     devtools: bool,
+    /// Pasta de downloads só nesta execução (testes).
+    download_dir: Option<PathBuf>,
     urls: Vec<String>,
 }
 
@@ -59,6 +61,7 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Args {
         match arg.as_str() {
             "--private" => args.private = true,
             "--devtools" => args.devtools = true,
+            "--download-dir" => args.download_dir = raw.next().map(PathBuf::from),
             "--no-restore" => args.no_restore = true,
             "--single-process" => args.single_process = true,
             "--profile" => args.profile = raw.next(),
@@ -135,8 +138,8 @@ impl App {
 
         // Perfil.
         let (profile, store_path) = if args.private {
-            let dir = std::env::temp_dir().join(format!("arara-privativo-{}", std::process::id()));
-            (Profile::ephemeral(dir), None)
+            sweep_private_dirs();
+            (Profile::ephemeral(private_dir(std::process::id())), None)
         } else {
             let root = profiles_root();
             let name = args.profile.clone().unwrap_or_else(|| "Default".into());
@@ -184,6 +187,20 @@ impl App {
         let engines = SearchEngine::defaults();
         let restore_session = !args.no_restore && settings.restore_session;
         let devtools = devtools::DevtoolsState::new(args.devtools || settings.devtools_enabled);
+        let downloads_changed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let downloads = {
+            let dir = args
+                .download_dir
+                .clone()
+                .or_else(|| settings.download_dir.clone().map(PathBuf::from))
+                .unwrap_or_else(arara_download::default_dir);
+            let changed = downloads_changed.clone();
+            let proxy = proxy.clone();
+            arara_download::Manager::new(dir, move || {
+                changed.store(true, std::sync::atomic::Ordering::Relaxed);
+                let _ = proxy.send_event(Wake::Engine);
+            })
+        };
         let settings = Arc::new(Mutex::new(settings));
         let blocked_total = Arc::new(AtomicU64::new(0));
 
@@ -244,6 +261,7 @@ impl App {
                     crashes.clone(),
                     update_status.clone(),
                     devtools.clone(),
+                    downloads.clone(),
                 ),
             )
             .map_err(|e| format!("{e:?}"))?;
@@ -338,6 +356,8 @@ impl App {
             blocked_total,
             crashes,
             devtools,
+            downloads,
+            downloads_changed,
         };
         Ok(Browser::new(
             window, servo, window_ctx, config, shared, ui_rx, bg_rx,
@@ -471,10 +491,64 @@ fn main() {
         .build()
         .expect("falha ao criar o loop de eventos");
     let proxy = event_loop.create_proxy();
+    let private = args.private;
     let mut app = App::Starting { proxy, args };
-    if let Err(e) = event_loop.run_app(&mut app) {
+    let result = event_loop.run_app(&mut app);
+    // O motor precisa ter encerrado antes de apagar os dados da janela privativa.
+    drop(app);
+    if private {
+        let dir = private_dir(std::process::id());
+        if let Err(e) = std::fs::remove_dir_all(&dir) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "Arara: não foi possível apagar os dados privativos em {}: {e}",
+                    dir.display()
+                );
+            }
+        }
+    }
+    if let Err(e) = result {
         eprintln!("Arara: erro no loop de eventos: {e}");
         std::process::exit(1);
+    }
+}
+
+/// Pasta temporária da janela privativa do processo `pid`.
+fn private_dir(pid: u32) -> PathBuf {
+    std::env::temp_dir().join(format!("arara-privativo-{pid}"))
+}
+
+/// Apaga pastas privativas deixadas por sessões que terminaram sem limpar
+/// (travamento, kill). Só toca nas de processos que já não existem.
+fn sweep_private_dirs() {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix("arara-privativo-"))
+            .and_then(|p| p.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if pid != std::process::id() && !process_alive(pid) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn process_alive(pid: u32) -> bool {
+    if cfg!(unix) {
+        std::process::Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    } else {
+        // Sem como verificar com segurança: na dúvida, não apaga.
+        true
     }
 }
 

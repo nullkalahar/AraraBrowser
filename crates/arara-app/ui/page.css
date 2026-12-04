@@ -49,3 +49,18 @@ main > form button, main.blocked button { height: 36px; padding: 0 20px; border-
 details.crash { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; }
 details.crash summary { cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 details.crash pre { font: 12px ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; max-height: 320px; overflow: auto; }
+
+/* Downloads */
+a.button {
+  display: inline-block; padding: 6px 12px; border: 1px solid var(--border, #d0d5dd);
+  border-radius: 8px; color: inherit; text-decoration: none; font-size: 13px; background: #fff;
+}
+a.button:hover { background: #eef3fb; }
+ul.downloads { list-style: none; padding: 0; margin: 16px 0; }
+li.download {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 12px 0; border-bottom: 1px solid var(--border, #e4e7ec);
+}
+li.download > div:first-child { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+li.download .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+li.download progress { width: 100%; height: 6px; }

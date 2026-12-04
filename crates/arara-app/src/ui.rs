@@ -82,6 +82,11 @@ pub struct UiState {
     pub shield_on: bool,
     pub blocked: u32,
     pub private: bool,
+    /// Downloads na lista (0 esconde o botão), em andamento e progresso
+    /// conjunto (0–1; negativo = tamanho desconhecido).
+    pub downloads: usize,
+    pub downloads_active: usize,
+    pub downloads_progress: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]

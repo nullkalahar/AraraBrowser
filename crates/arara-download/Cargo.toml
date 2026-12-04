@@ -1,0 +1,20 @@
+[package]
+name = "arara-download"
+description = "Gerenciador de downloads do Arara"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+url.workspace = true
+serde.workspace = true
+tracing.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+base64 = "0.23"
+percent-encoding = "2.3"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

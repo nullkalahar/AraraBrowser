@@ -3,10 +3,20 @@
 set -euo pipefail
 BIN="${1:-./target/release/arara}"
 mkdir -p target/e2e
+# Servidor da página de downloads; cada execução usa uma pasta nova.
+(cd tests/pages/downloads && exec python3 -m http.server 8766 --bind 127.0.0.1 >/dev/null 2>&1) &
+DL_SERVER=$!
+DL_DIR="target/e2e/downloads-$$"
+mkdir -p "$DL_DIR"
 for script in tests/e2e/*.arara; do
   echo "==> $script"
-  "$BIN" --no-restore --single-process --script "$script"
+  "$BIN" --no-restore --single-process --download-dir "$DL_DIR" --script "$script"
 done
+kill $DL_SERVER 2>/dev/null || true
+for f in pacote.zip minhas-notas.txt data.txt gerado.csv; do
+  test -s "$DL_DIR/$f" || { echo "download ausente: $f"; exit 1; }
+done
+if ls "$DL_DIR" | grep -q '\.part$'; then echo "download incompleto sobrando"; exit 1; fi
 for shot in $(grep -ho 'screenshot .*' tests/e2e/*.arara | awk '{print $2}'); do
   test -s "$shot" || { echo "captura ausente: $shot"; exit 1; }
 done

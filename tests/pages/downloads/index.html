@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Downloads</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; }
+  a { position: absolute; left: 40px; width: 400px; height: 50px; line-height: 50px; display: block;
+      background: #eef; text-align: center; }
+  #zip { top: 20px; } #attr { top: 100px; } #data { top: 180px; } #blob { top: 260px; }
+  #status { position: absolute; top: 340px; left: 40px; }
+</style>
+<a id="zip" href="pacote.zip">pacote.zip (extensão)</a>
+<a id="attr" href="notas.txt" download="minhas-notas.txt">notas.txt com download</a>
+<a id="data" href="data:text/plain;base64,b2zDoSBkbyBkYXRh" download="data.txt">data: com download</a>
+<a id="blob" download="gerado.csv">blob: com download</a>
+<p id="status">A página continua aqui depois de cada download.</p>
+<script>
+  const b = new Blob(["a,b\n1,2\n"], { type: "text/csv" });
+  document.getElementById("blob").href = URL.createObjectURL(b);
+</script>

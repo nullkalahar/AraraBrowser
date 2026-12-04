@@ -1,0 +1,19 @@
+# Downloads: por extensão, <a download> (http, data:, blob:). A página não muda.
+# Cliques em coordenadas da janela (barra de 84 px + posição na página).
+# Requer o servidor de tests/pages/downloads em 127.0.0.1:8766 (run.sh sobe).
+wait 3
+navigate http://127.0.0.1:8766/index.html
+wait 3
+click 240 129
+wait 2
+click 240 209
+wait 2
+click 240 289
+wait 2
+click 240 369
+wait 3
+screenshot target/e2e/downloads-page.png
+command {"cmd":"show-downloads"}
+wait 2
+screenshot target/e2e/downloads-list.png
+quit

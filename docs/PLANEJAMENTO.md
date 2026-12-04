@@ -310,9 +310,10 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 | Item | Estado |
 |---|---|
 | Localizar na página (Cmd/Ctrl+F) | ✅ via script na página (`ui/find.js`); busca nativa no motor seria melhor |
+| Downloads | ✅ pelo navegador (ADR 0011): extensão e `<a download>` (http, `data:`, `blob:`), cookies do site, `.part` + renomear, quarentena/Mark of the Web, `arara://downloads` e botão com progresso. Falta: downloads sem extensão via `Content-Disposition` (patch no Servo), POST e histórico persistente |
 | DevTools | 🟡 servidor remoto do Servo (protocolo do Firefox, `about:debugging` → `localhost:6080`), desligado por padrão, só em 127.0.0.1 e aceitando conexão apenas 2 min após F12; falta inspetor embutido e WebDriver BiDi |
 
-O restante não foi iniciado. Downloads, WebRTC, DRM e mídia dependem do motor
+O restante não foi iniciado. WebRTC, DRM e mídia dependem do motor
 e exigem trabalho no Servo; o caminho é contribuir upstream ou manter patches
 via `[patch.crates-io]` (ADR 0001).
 
@@ -322,6 +323,8 @@ via `[patch.crates-io]` (ADR 0001).
   conteúdo em sites pesados; desligamos asserções de debug das dependências
   no perfil `dev` (em release elas já não existem).
 - O processo de conteúdo que travou não derrubou o navegador: o isolamento já funciona.
+- A janela privativa não apagava a pasta temporária ao sair (havia 51 sobrando);
+  agora apaga ao encerrar e varre as de sessões que travaram.
 - Com a sandbox ativa, o UOL carrega normalmente em três processos de conteúdo.
 - O .app assinado com runtime endurecido precisa da permissão `allow-jit`
   (`tools/macos-entitlements.plist`); sem ela o JIT do SpiderMonkey falha em
@@ -338,7 +341,7 @@ via `[patch.crates-io]` (ADR 0001).
 ## 12. Próximos passos
 
 1. Sandbox: AppContainer no Windows (exige patch no Servo para criar o processo de conteúdo) e namespace de montagem no Linux.
-2. Downloads (exigem trabalho no Servo). Localizar na página já funciona (via script na página; busca nativa no motor ainda seria melhor).
+2. Downloads: detectar por `Content-Disposition` exige expor os cabeçalhos da resposta no Servo (patch).
 3. Painel de compatibilidade: ampliar para o top-1.000 e integrar o WPT.
 4. Servidor de lançamentos, chave de produção offline e instalação silenciosa; envio de relatórios de travamento com consentimento.
 5. Empacotamento: MSIX assinado (Windows) e Flatpak (Linux).
