@@ -286,7 +286,7 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 | Testes unitários (núcleo + app) | ✅ | `cargo test --workspace` |
 | Testes de ponta a ponta com capturas | ✅ | `tests/e2e/`, `--script` |
 | ADRs iniciais | ✅ | `docs/adr/` |
-| Painel de compatibilidade (lista de sites, estado, tempo, capturas) | 🟡 30 sites escolhidos: 26/30 ok. Tranco top 1.000: 549 de 679 sites reais ok (81%; meta 98%), triagem por erros de JS. WPT em 16 diretórios (~89% dos subtestes, sem as tabelas de codificação legada) com linha de base e alerta de regressão (ADR 0012) | `tools/compat.py`, `tools/wpt/run.py`, `.github/workflows/nightly.yml` |
+| Painel de compatibilidade (lista de sites, estado, tempo, capturas) | 🟡 30 sites escolhidos: 26/30 ok. Tranco top 1.000: 549 de 679 sites reais ok (81%; meta 98%). Triagem em `docs/compat-triagem.md`: 32 falhas são bloqueios de propósito do AraraShield (com falsos positivos: t.co, imgur, otto.de), ~28 são recusas do servidor; excluindo esses, ~89%. WPT em 16 diretórios (~89% dos subtestes, sem as tabelas de codificação legada) com linha de base e alerta de regressão (ADR 0012) | `tools/compat.py`, `tools/wpt/run.py`, `.github/workflows/nightly.yml` |
 | Bancada de desempenho com linha de base | ✅ | `tools/bench.py`, `tests/bench/` |
 | Negociações (Widevine, Safe Browsing, busca) | ⬜ | ação de negócio, fora do código |
 
