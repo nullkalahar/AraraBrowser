@@ -44,10 +44,13 @@ o Chrome se atualizam sozinhos, sem pedir nada.
     marca da versão antiga sumiu, `codesign --verify --strict` passou);
   - com a versão errada, recusou e manteve a instalação.
 
+- Fluxo completo, com o `.app` instalado: manifesto assinado servido pelo
+  `arara-collector` em `127.0.0.1`, pacote "0.2.0" baixado e verificado,
+  `arara://about` mostrando "será instalada quando você fechar o Arara", e a
+  versão 0.2.0 instalada depois do fechamento. Para isso o atualizador aceita
+  HTTP só para `127.0.0.1`/`localhost`; assinatura e SHA-256 valem igual.
+
 ## Falta
-- Sem servidor HTTPS publicado, o caminho "verificação → instalar ao fechar"
-  não foi exercitado com um manifesto real (exige HTTPS). As partes foram
-  testadas separadamente.
 - Com Developer ID e notarização, conferir a assinatura do `.app` novo
   (`codesign --verify` / `SecStaticCodeCheckValidity`) antes da troca.
 - Instalações em pastas do sistema sem permissão de escrita (ex.: `.deb` em

@@ -179,7 +179,7 @@ pub fn check_manifest(
         .get(platform)
         .cloned()
         .ok_or_else(|| UpdateError::NoPackageForPlatform(platform.into()))?;
-    if !package.url.starts_with("https://") {
+    if !allowed_url(&package.url) {
         return Err(UpdateError::BadManifest("pacote fora de HTTPS".into()));
     }
     Ok((parsed, package))
@@ -255,9 +255,15 @@ fn agent() -> ureq::Agent {
     ureq::Agent::new_with_config(config)
 }
 
+/// HTTPS; HTTP só para um servidor na própria máquina (testes locais). A
+/// assinatura e o SHA-256 valem igual nos dois casos.
+pub fn allowed_url(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:")
+}
+
 /// Baixa via HTTPS com teto de tamanho. Requer o provedor rustls instalado.
 pub fn fetch(url: &str, max: u64) -> Result<Vec<u8>, UpdateError> {
-    if !url.starts_with("https://") {
+    if !allowed_url(url) {
         return Err(UpdateError::Network("somente HTTPS".into()));
     }
     let response = agent()
@@ -342,6 +348,15 @@ pub fn sha256_hex(data: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_https_or_local_http() {
+        assert!(super::allowed_url("https://dl.arara.test/x"));
+        assert!(super::allowed_url("http://127.0.0.1:8787/updates/x"));
+        assert!(!super::allowed_url("http://dl.arara.test/x"));
+        assert!(!super::allowed_url("http://127.0.0.1.evil.test/x"));
+        assert!(!super::allowed_url("ftp://127.0.0.1:21/x"));
+    }
+
     use super::*;
 
     const NOW: i64 = 1_800_000_000;
