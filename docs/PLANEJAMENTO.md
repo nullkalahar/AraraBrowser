@@ -311,7 +311,7 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 |---|---|
 | Localizar na página (Cmd/Ctrl+F) | ✅ via script na página (`ui/find.js`); busca nativa no motor seria melhor |
 | Downloads | ✅ pelo navegador (ADR 0011): extensão e `<a download>` (http, `data:`, `blob:`), cookies do site, `.part` + renomear, quarentena/Mark of the Web, `arara://downloads` e botão com progresso. Falta: downloads sem extensão via `Content-Disposition` (patch no Servo), POST e histórico persistente |
-| DevTools | 🟡 servidor remoto do Servo (protocolo do Firefox, `about:debugging` → `localhost:6080`), desligado por padrão, só em 127.0.0.1 e aceitando conexão apenas 2 min após F12; WebDriver W3C com `--webdriver` (só 127.0.0.1, ADR 0015; teste de fumaça no CI do Linux). Inspetor embutido no F12 (`arara://inspect`: elementos, console e rede; ADR 0016). Falta estilos computados, diálogos no WebDriver e WebDriver BiDi (o Servo 0.8 não tem) |
+| DevTools | 🟡 servidor remoto do Servo (protocolo do Firefox, `about:debugging` → `localhost:6080`), desligado por padrão, só em 127.0.0.1 e aceitando conexão apenas 2 min após F12; WebDriver W3C com `--webdriver` (só 127.0.0.1, ADR 0015; teste de fumaça no CI do Linux). Inspetor embutido no F12 (`arara://inspect`: elementos com layout, estilo computado completo do elemento clicado, console e rede; ADR 0016). Falta edição de estilos, depurador de JS embutido, diálogos no WebDriver e WebDriver BiDi (o Servo 0.8 não tem) |
 
 O restante não foi iniciado. WebRTC, DRM e mídia dependem do motor
 e exigem trabalho no Servo; o caminho é contribuir upstream ou manter patches

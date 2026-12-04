@@ -37,6 +37,10 @@ pub enum Command {
     ToggleDevTools,
     /// Relê a árvore do DOM da aba inspecionada (`arara://inspect`).
     InspectRefresh,
+    /// Seleciona o elemento `node` no inspetor e lê o estilo computado dele.
+    InspectStyle {
+        node: u32,
+    },
     Print,
     Quit,
 }

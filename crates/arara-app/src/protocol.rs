@@ -174,7 +174,8 @@ impl AraraProtocol {
             ("devtools", _) => Reply::html(self.devtools_page()),
             ("inspect", "" | "/") if is_document => {
                 let refresh = format!("arara://inspect/refresh?t={}", self.token);
-                Reply::html(page("Inspetor", &self.inspector.page(&refresh)))
+                let style = format!("arara://inspect/style?t={}&n=", self.token);
+                Reply::html(page("Inspetor", &self.inspector.page(&refresh, &style)))
             },
             ("inspect", "/refresh") => {
                 if !self.authorized(url) {
@@ -184,6 +185,19 @@ impl AraraProtocol {
                 // A leitura do DOM é assíncrona: volta ao inspetor logo depois.
                 Reply::html(
                     r#"<!DOCTYPE html><meta http-equiv="refresh" content="1;url=arara://inspect/"><p>Lendo a página…</p>"#
+                        .to_owned(),
+                )
+            },
+            ("inspect", "/style") => {
+                if !self.authorized(url) {
+                    return Reply::forbidden();
+                }
+                let Some(node) = query(url, "n").and_then(|v| v.parse().ok()) else {
+                    return Reply::forbidden();
+                };
+                self.notify(UiMessage::Command(arara_core::Command::InspectStyle { node }));
+                Reply::html(
+                    r#"<!DOCTYPE html><meta http-equiv="refresh" content="1;url=arara://inspect/#estilos"><p>Lendo o estilo…</p>"#
                         .to_owned(),
                 )
             },

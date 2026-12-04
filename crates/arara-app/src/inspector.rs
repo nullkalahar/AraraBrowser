@@ -10,6 +10,11 @@
 //!   visibilidade) e devolve JSON; aqui ele vira HTML. Elementos escondidos
 //!   ou sem tamanho aparecem destacados.
 //!
+//! - **Estilos computados:** clicar na tag de um elemento o seleciona; outro
+//!   script devolve todas as propriedades de `getComputedStyle` e a caixa
+//!   (margem, borda, preenchimento, conteúdo). O elemento é achado pela
+//!   posição em `getElementsByTagName("*")`, a mesma ordem da árvore.
+//!
 //! Tudo fica só na memória e vale para a aba escolhida ao abrir o inspetor.
 //! O depurador completo (passo a passo, estilos editáveis) continua pelo
 //! protocolo remoto (`arara://devtools`).
@@ -28,6 +33,8 @@ const MAX_WEBVIEWS: usize = 32;
 /// 6.000 nós, 200 caracteres por texto/atributo.
 pub const DOM_SNAPSHOT_JS: &str = r#"(function () {
   var budget = 6000;
+  var all = document.getElementsByTagName("*"), index = new Map();
+  for (var k = 0; k < all.length; k++) index.set(all[k], k);
   function cut(s) { s = String(s); return s.length > 200 ? s.slice(0, 200) + "…" : s; }
   function walk(n, depth) {
     if (budget-- <= 0) return null;
@@ -37,7 +44,7 @@ pub const DOM_SNAPSHOT_JS: &str = r#"(function () {
     }
     if (n.nodeType === 8) return { m: cut(n.nodeValue) };
     if (n.nodeType !== 1) return null;
-    var out = { t: n.localName, a: [], c: [] };
+    var out = { t: n.localName, i: index.get(n), a: [], c: [] };
     // Layout calculado: display, tamanho e se está invisível.
     try {
       var cs = getComputedStyle(n), r = n.getBoundingClientRect();
@@ -58,6 +65,44 @@ pub const DOM_SNAPSHOT_JS: &str = r#"(function () {
   }
   return JSON.stringify(walk(document.documentElement, 0));
 })()"#;
+
+/// Estilo computado do elemento de índice `n` em `getElementsByTagName("*")`.
+/// Devolve `{t, id, cls, p: [[nome, valor]…], b: {m, b, p: [t,r,b,l], w, h}}`.
+pub fn style_js(n: u32) -> String {
+    format!(
+        r#"(function (n) {{
+  var e = document.getElementsByTagName("*")[n];
+  if (!e) return null;
+  var cs = getComputedStyle(e), props = [];
+  if (cs.length > 0) {{
+    for (var i = 0; i < cs.length; i++) props.push(cs[i]);
+  }} else {{
+    props = {FALLBACK_PROPS};
+  }}
+  props.sort();
+  var p = [];
+  for (var j = 0; j < props.length; j++) {{
+    var v = cs.getPropertyValue(props[j]);
+    if (v !== "") p.push([props[j], String(v).slice(0, 300)]);
+  }}
+  function four(pre, post) {{
+    return ["top", "right", "bottom", "left"].map(function (s) {{
+      return cs.getPropertyValue(pre + s + post);
+    }});
+  }}
+  var r = e.getBoundingClientRect();
+  return JSON.stringify({{
+    t: e.localName, id: e.id || "", cls: typeof e.className === "string" ? e.className : "",
+    p: p,
+    b: {{ m: four("margin-", ""), b: four("border-", "-width"), p: four("padding-", ""),
+          w: Math.round(r.width), h: Math.round(r.height) }}
+  }});
+}})({n})"#
+    )
+}
+
+/// Propriedades lidas quando o motor não enumera o estilo computado.
+const FALLBACK_PROPS: &str = r#"["display","position","top","right","bottom","left","z-index","float","clear","box-sizing","width","height","min-width","min-height","max-width","max-height","margin-top","margin-right","margin-bottom","margin-left","padding-top","padding-right","padding-bottom","padding-left","border-top-width","border-right-width","border-bottom-width","border-left-width","border-top-style","border-top-color","border-radius","overflow-x","overflow-y","visibility","opacity","color","background-color","background-image","font-family","font-size","font-weight","font-style","line-height","letter-spacing","text-align","text-decoration-line","text-transform","white-space","vertical-align","flex-direction","flex-wrap","flex-grow","flex-shrink","flex-basis","justify-content","align-items","align-self","gap","grid-template-columns","grid-template-rows","transform","transition-property","cursor","pointer-events","content"]"#;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConsoleEntry {
@@ -86,6 +131,9 @@ struct Data {
     target: Option<WebViewId>,
     target_url: String,
     dom: Option<String>,
+    /// Elemento selecionado (índice) e o JSON do estilo computado dele.
+    selected: Option<u32>,
+    style: Option<String>,
 }
 
 #[derive(Default)]
@@ -173,6 +221,25 @@ impl Inspector {
         d.target = Some(id);
         d.target_url = url;
         d.dom = None;
+        d.selected = None;
+        d.style = None;
+    }
+
+    /// Seleciona um elemento da árvore; o estilo chega depois por `set_style`.
+    pub fn select(&self, node: u32) {
+        let Ok(mut d) = self.data.lock() else { return };
+        d.selected = Some(node);
+        d.style = None;
+    }
+
+    pub fn selected(&self) -> Option<u32> {
+        self.data.lock().ok().and_then(|d| d.selected)
+    }
+
+    pub fn set_style(&self, json: String) {
+        if let Ok(mut d) = self.data.lock() {
+            d.style = Some(json);
+        }
     }
 
     pub fn target(&self) -> Option<WebViewId> {
@@ -185,8 +252,9 @@ impl Inspector {
         }
     }
 
-    /// Página do inspetor. `refresh_link` atualiza a árvore (leva o token).
-    pub fn page(&self, refresh_link: &str) -> String {
+    /// Página do inspetor. `refresh_link` atualiza a árvore e `style_link`
+    /// (terminado em `n=`) seleciona um elemento; ambos levam o token.
+    pub fn page(&self, refresh_link: &str, style_link: &str) -> String {
         let Ok(d) = self.data.lock() else {
             return String::new();
         };
@@ -196,7 +264,7 @@ impl Inspector {
         let empty = Log::default();
         let log = d.logs.get(&target).unwrap_or(&empty);
         let dom = match &d.dom {
-            Some(json) => render_dom(json),
+            Some(json) => render_dom(json, style_link, d.selected),
             None => "<p class=hint>Lendo a página…</p>".to_owned(),
         };
         let console: String = if log.console.is_empty() {
@@ -212,6 +280,11 @@ impl Inspector {
                     )
                 })
                 .collect()
+        };
+        let style = match (d.selected, &d.style) {
+            (None, _) => String::new(),
+            (Some(_), None) => r#"<details open id=estilos><summary>Estilos computados</summary><p class=hint>Lendo o estilo…</p></details>"#.to_owned(),
+            (Some(_), Some(json)) => render_style(json),
         };
         let blocked = log.requests.iter().filter(|r| r.blocked).count();
         let requests: String = log
@@ -229,7 +302,8 @@ impl Inspector {
             .collect();
         format!(
             r#"<main class="inspect"><h1>Inspetor</h1><p class=hint>{url} · <a href="{refresh}">Atualizar</a> · <a href="arara://devtools/">Depuração remota (Firefox)</a></p>
-<details open><summary>Elementos</summary><div class=dom>{dom}</div></details>
+<details open><summary>Elementos</summary><p class=hint>Clique na tag de um elemento para ver o estilo computado.</p><div class=dom>{dom}</div></details>
+{style}
 <details open><summary>Console ({nc})</summary><div class=console>{console}</div></details>
 <details open><summary>Rede ({nr}, {blocked} bloqueadas)</summary><table class=net><tr><th>Tipo</th><th>Estado</th><th>Endereço</th></tr>{requests}</table></details></main>"#,
             url = escape(&d.target_url),
@@ -247,17 +321,85 @@ fn escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// Árvore do DOM (JSON de `DOM_SNAPSHOT_JS`) como HTML recolhível.
-pub fn render_dom(json: &str) -> String {
+/// Estilo computado (JSON de `style_js`): caixa e tabela de propriedades.
+pub fn render_style(json: &str) -> String {
+    use serde_json::Value;
+    let head = r#"<details open id=estilos><summary>Estilos computados</summary>"#;
+    let Some(v) = serde_json::from_str::<Value>(json).ok().filter(Value::is_object) else {
+        return format!("{head}<p class=hint>O elemento não existe mais; atualize a árvore.</p></details>");
+    };
+    let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("");
+    let mut name = format!("&lt;{}&gt;", escape(text("t")));
+    if !text("id").is_empty() {
+        name.push_str(&format!("#{}", escape(text("id"))));
+    }
+    for c in text("cls").split_whitespace().take(6) {
+        name.push_str(&format!(".{}", escape(c)));
+    }
+    let four = |k: &str| -> String {
+        v.get("b")
+            .and_then(|b| b.get(k))
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .map(|x| escape(x.as_str().unwrap_or("?")))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default()
+    };
+    let dim = |k: &str| {
+        v.get("b")
+            .and_then(|b| b.get(k))
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+    };
+    let rows: String = v
+        .get("p")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|pair| {
+                    Some(format!(
+                        "<tr><td>{}</td><td>{}</td></tr>",
+                        escape(pair.get(0)?.as_str()?),
+                        escape(pair.get(1)?.as_str()?)
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let count = v.get("p").and_then(Value::as_array).map_or(0, Vec::len);
+    format!(
+        r#"{head}<p class=sel>{name}</p>
+<table class=box><tr><th>Margem</th><td>{m}</td></tr><tr><th>Borda</th><td>{b}</td></tr><tr><th>Preenchimento</th><td>{p}</td></tr><tr><th>Caixa</th><td>{w}×{h}</td></tr></table>
+<table class=css><tr><th>Propriedade ({count})</th><th>Valor</th></tr>{rows}</table></details>"#,
+        m = four("m"),
+        b = four("b"),
+        p = four("p"),
+        w = dim("w"),
+        h = dim("h"),
+    )
+}
+
+/// Árvore do DOM (JSON de `DOM_SNAPSHOT_JS`) como HTML recolhível. Com
+/// `style_link` não vazio, cada tag vira link para selecionar o elemento.
+pub fn render_dom(json: &str, style_link: &str, selected: Option<u32>) -> String {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
         return "<p class=hint>Não foi possível ler a página.</p>".to_owned();
     };
     let mut out = String::new();
-    node(&value, 0, &mut out);
+    let ctx = Ctx { style_link, selected };
+    node(&value, 0, &ctx, &mut out);
     out
 }
 
-fn node(v: &serde_json::Value, depth: usize, out: &mut String) {
+struct Ctx<'a> {
+    style_link: &'a str,
+    selected: Option<u32>,
+}
+
+fn node(v: &serde_json::Value, depth: usize, ctx: &Ctx, out: &mut String) {
     use serde_json::Value;
     if let Some(text) = v.get("x").and_then(Value::as_str) {
         out.push_str(&format!(r#"<div class=txt>"{}"</div>"#, escape(text)));
@@ -306,10 +448,20 @@ fn node(v: &serde_json::Value, depth: usize, out: &mut String) {
             ))
         })
         .unwrap_or_default();
-    let open = format!(
-        "<span class=tg>&lt;{}</span>{attrs}<span class=tg>&gt;</span>{layout}",
-        escape(tag)
-    );
+    let index = v
+        .get("i")
+        .and_then(Value::as_u64)
+        .and_then(|i| u32::try_from(i).ok());
+    let tag_html = match index {
+        Some(i) if !ctx.style_link.is_empty() => format!(
+            r#"<a class="tg{}" href="{}{i}">&lt;{}</a>"#,
+            if ctx.selected == Some(i) { " sel" } else { "" },
+            escape(ctx.style_link),
+            escape(tag)
+        ),
+        _ => format!("<span class=tg>&lt;{}</span>", escape(tag)),
+    };
+    let open = format!("{tag_html}{attrs}<span class=tg>&gt;</span>{layout}");
     let children = v
         .get("c")
         .and_then(Value::as_array)
@@ -326,7 +478,7 @@ fn node(v: &serde_json::Value, depth: usize, out: &mut String) {
         if depth < 3 { " open" } else { "" }
     ));
     for c in children {
-        node(c, depth + 1, out);
+        node(c, depth + 1, ctx, out);
     }
     if more > 0 {
         out.push_str(&format!("<div class=hint>… mais {more} nó(s)</div>"));
@@ -342,20 +494,20 @@ mod tests {
     fn renders_dom_tree_escaped() {
         let json = r#"{"t":"html","a":[],"c":[{"t":"body","a":[["class","x\"<"]],"c":[
             {"x":"oi <b>"},{"m":"nota"},{"t":"br","a":[],"c":[]}],"more":2}]}"#;
-        let html = render_dom(json);
+        let html = render_dom(json, "", None);
         assert!(html.contains("&lt;html"));
         assert!(html.contains(r#"<span class=av>"x&quot;&lt;"</span>"#));
         assert!(html.contains(r#""oi &lt;b&gt;""#));
         assert!(html.contains("&lt;!-- nota --&gt;"));
         assert!(html.contains("mais 2 nó(s)"));
         assert!(!html.contains("<b>"));
-        assert!(render_dom("não é json").contains("Não foi possível"));
+        assert!(render_dom("não é json", "", None).contains("Não foi possível"));
         // Layout calculado: elementos escondidos ou sem tamanho são destacados.
-        let html = render_dom(r#"{"t":"div","a":[],"c":[],"s":["none",0,0,0]}"#);
+        let html = render_dom(r#"{"t":"div","a":[],"c":[],"s":["none",0,0,0]}"#, "", None);
         assert!(html.contains(r#"<span class="ly off">none 0×0</span>"#), "{html}");
-        let html = render_dom(r#"{"t":"p","a":[],"c":[],"s":["block",300,20,1]}"#);
+        let html = render_dom(r#"{"t":"p","a":[],"c":[],"s":["block",300,20,1]}"#, "", None);
         assert!(html.contains("block 300×20 invisível"), "{html}");
-        let html = render_dom(r#"{"t":"p","a":[],"c":[],"s":["block",300,20,0]}"#);
+        let html = render_dom(r#"{"t":"p","a":[],"c":[],"s":["block",300,20,0]}"#, "", None);
         assert!(html.contains(r#"<span class="ly">block 300×20</span>"#), "{html}");
     }
 
@@ -370,8 +522,42 @@ mod tests {
     fn page_without_target_explains_f12() {
         assert!(
             Inspector::default()
-                .page("arara://inspect/refresh")
+                .page("arara://inspect/refresh", "arara://inspect/style?n=")
                 .contains("F12")
         );
+    }
+
+    #[test]
+    fn tags_link_to_style_and_mark_selection() {
+        let json = r#"{"t":"html","i":0,"a":[],"c":[{"t":"body","i":2,"a":[],"c":[]}]}"#;
+        let html = render_dom(json, "arara://inspect/style?t=x&n=", Some(2));
+        assert!(
+            html.contains(r#"href="arara://inspect/style?t=x&amp;n=0""#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"class="tg sel" href="arara://inspect/style?t=x&amp;n=2""#),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn renders_computed_style_escaped() {
+        let json = r#"{"t":"h1","id":"t<","cls":"a b","p":[["color","rgb(0, 0, 0)"],["content","\"<x>\""]],
+            "b":{"m":["1px","2px","3px","4px"],"b":["0px","0px","0px","0px"],"p":["5px","5px","5px","5px"],"w":100,"h":20}}"#;
+        let html = render_style(json);
+        assert!(html.contains("&lt;h1&gt;#t&lt;.a.b"), "{html}");
+        assert!(html.contains("<td>color</td><td>rgb(0, 0, 0)</td>"));
+        assert!(html.contains("&quot;&lt;x&gt;&quot;"));
+        assert!(html.contains("1px 2px 3px 4px"));
+        assert!(html.contains("100×20"));
+        assert!(render_style("null").contains("não existe mais"));
+    }
+
+    #[test]
+    fn style_script_targets_requested_index() {
+        let js = style_js(42);
+        assert!(js.trim_end().ends_with("})(42)"));
+        assert!(js.contains("\"display\"") || js.contains(r#""display""#));
     }
 }

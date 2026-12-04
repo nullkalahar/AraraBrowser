@@ -87,3 +87,11 @@ li.download progress { width: 100%; height: 6px; }
 .inspect .net tr.blk { color: #a4161a; }
 .inspect .ly { color: #8a93a3; font-size: 11px; margin-left: 6px; }
 .inspect .ly.off { color: #a4161a; }
+.inspect a.tg { color: #7a1fa2; text-decoration: none; }
+.inspect a.tg:hover { text-decoration: underline; }
+.inspect a.tg.sel { background: #e8f0fe; border-radius: 3px; outline: 1px solid #8ab4f8; }
+.inspect .sel { font: 13px ui-monospace, Menlo, Consolas, monospace; margin: 6px 0; }
+.inspect table.box, .inspect table.css { font: 12px ui-monospace, Menlo, Consolas, monospace; border-collapse: collapse; background: #fff; border: 1px solid #e1e4ea; margin-bottom: 8px; }
+.inspect table.box th, .inspect table.box td, .inspect table.css th, .inspect table.css td { padding: 2px 10px; border-bottom: 1px solid #f0f1f4; text-align: left; vertical-align: top; }
+.inspect table.css td:first-child { color: #a4161a; white-space: nowrap; }
+.inspect table.css td:last-child { word-break: break-all; }

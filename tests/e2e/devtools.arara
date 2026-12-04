@@ -6,6 +6,12 @@ wait 3
 command {"cmd":"toggle-dev-tools"}
 wait 3
 screenshot target/e2e/inspector.png
+# Seleciona o <h1> (html=0, head=1, title=2, body=3, h1=4) e mostra o estilo computado.
+command {"cmd":"inspect-style","node":4}
+wait 2
+navigate arara://inspect/#estilos
+wait 2
+screenshot target/e2e/inspector-estilos.png
 navigate arara://devtools/
 wait 2
 screenshot target/e2e/devtools.png

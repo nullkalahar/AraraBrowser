@@ -38,8 +38,20 @@ de interface.
   A primeira tentativa revelou um defeito na barra: URLs `data:` com espaço
   viravam busca. Corrigido em `arara-net/src/omnibox.rs`, com teste.
 
+## Estilos computados (adendo)
+- Clicar na tag de um elemento abre `arara://inspect/style?t=TOKEN&n=N`, que
+  seleciona o elemento N (posição em `getElementsByTagName("*")`, a mesma
+  ordem da árvore) e lê `getComputedStyle` inteiro, mais a caixa (margem,
+  borda, preenchimento, tamanho). Se o motor não enumerar o estilo, uma lista
+  fixa de ~70 propriedades é usada.
+- "Atualizar" relê também o estilo do elemento selecionado. Se ele não existe
+  mais (a página mudou), o painel avisa.
+- Testes de unidade cobrem os links, o escape e o caso do elemento sumido. O
+  E2E (`devtools.arara`) captura `inspector-estilos.png` no CI; não foi rodado
+  no Mac para não abrir janela.
+
 ## Falta
-- Todos os estilos computados de um elemento e edição de atributos.
+- Edição de estilos e atributos.
 - Depurador de JS (pontos de parada, passo a passo): continua pelo protocolo
   remoto.
 - Atualização automática dos painéis enquanto a página muda.

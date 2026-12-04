@@ -650,7 +650,16 @@ impl Browser {
                 }
                 self.open_tab(Url::parse("arara://inspect/").ok(), true);
             },
-            Command::InspectRefresh => self.inspect_snapshot(),
+            Command::InspectRefresh => {
+                self.inspect_snapshot();
+                if let Some(node) = self.inspector.selected() {
+                    self.inspect_style(node);
+                }
+            },
+            Command::InspectStyle { node } => {
+                self.inspector.select(node);
+                self.inspect_style(node);
+            },
             Command::Print => {
                 tracing::info!("comando ainda não suportado pelo motor: {command:?}");
             },
@@ -1844,6 +1853,21 @@ impl Browser {
                 },
             };
             inspector.set_dom(json);
+        });
+    }
+
+    /// Lê o estilo computado do elemento `node` da aba inspecionada.
+    fn inspect_style(&mut self, node: u32) {
+        let Some(webview) = self.inspector.target().and_then(|t| self.webview_by_id(t)) else {
+            return;
+        };
+        let inspector = self.inspector.clone();
+        webview.evaluate_javascript(crate::inspector::style_js(node), move |result| {
+            let json = match result {
+                Ok(servo::JSValue::String(json)) => json,
+                _ => "null".to_owned(),
+            };
+            inspector.set_style(json);
         });
     }
 }
