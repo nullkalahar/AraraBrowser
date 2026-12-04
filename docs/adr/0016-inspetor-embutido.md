@@ -15,7 +15,10 @@ de interface.
 - Três painéis:
   - **Elementos:** um script (`DOM_SNAPSHOT_JS`) lê a árvore do DOM com
     limites (14 níveis, 300 filhos por nó, 6.000 nós, 200 caracteres por
-    texto ou atributo) e devolve JSON. O navegador transforma em HTML
+    texto ou atributo) e o layout calculado de cada elemento (`display`,
+    largura × altura, visibilidade) e devolve JSON. Elementos com
+    `display:none`, invisíveis ou sem tamanho aparecem em vermelho, o que
+    ajuda a achar a causa de páginas em branco. O navegador transforma em HTML
     recolhível, com tudo escapado. "Atualizar" relê a árvore (ação com o
     token da interface);
   - **Console:** mensagens da página por nível (erro, aviso, info, log);
@@ -33,7 +36,7 @@ de interface.
   desenvolvimento, para não abrir janelas na máquina do usuário.
 
 ## Falta
-- Estilos computados e edição de atributos.
+- Todos os estilos computados de um elemento e edição de atributos.
 - Depurador de JS (pontos de parada, passo a passo): continua pelo protocolo
   remoto.
 - Atualização automática dos painéis enquanto a página muda.

@@ -6,7 +6,9 @@
 //!   se o AraraShield bloqueou). Uma navegação nova limpa os registros, como
 //!   no DevTools com "preservar log" desligado.
 //! - **Elementos:** um script lê a árvore do DOM (com limites de profundidade
-//!   e tamanho) e devolve JSON; aqui ele vira HTML.
+//!   e tamanho) e o layout calculado de cada elemento (`display`, tamanho,
+//!   visibilidade) e devolve JSON; aqui ele vira HTML. Elementos escondidos
+//!   ou sem tamanho aparecem destacados.
 //!
 //! Tudo fica só na memória e vale para a aba escolhida ao abrir o inspetor.
 //! O depurador completo (passo a passo, estilos editáveis) continua pelo
@@ -36,6 +38,12 @@ pub const DOM_SNAPSHOT_JS: &str = r#"(function () {
     if (n.nodeType === 8) return { m: cut(n.nodeValue) };
     if (n.nodeType !== 1) return null;
     var out = { t: n.localName, a: [], c: [] };
+    // Layout calculado: display, tamanho e se está invisível.
+    try {
+      var cs = getComputedStyle(n), r = n.getBoundingClientRect();
+      out.s = [cs.display, Math.round(r.width), Math.round(r.height),
+               cs.visibility === "hidden" || cs.opacity === "0" ? 1 : 0];
+    } catch (e) {}
     for (var i = 0; i < n.attributes.length; i++) {
       out.a.push([n.attributes[i].name, cut(n.attributes[i].value)]);
     }
@@ -282,8 +290,24 @@ fn node(v: &serde_json::Value, depth: usize, out: &mut String) {
                 .collect()
         })
         .unwrap_or_default();
+    let layout = v
+        .get("s")
+        .and_then(Value::as_array)
+        .and_then(|s| {
+            let display = s.first()?.as_str()?;
+            let (w, h) = (s.get(1)?.as_i64()?, s.get(2)?.as_i64()?);
+            let hidden = s.get(3).and_then(Value::as_i64) == Some(1);
+            let warn = display == "none" || hidden || w == 0 || h == 0;
+            Some(format!(
+                r#" <span class="ly{}">{} {w}×{h}{}</span>"#,
+                if warn { " off" } else { "" },
+                escape(display),
+                if hidden { " invisível" } else { "" }
+            ))
+        })
+        .unwrap_or_default();
     let open = format!(
-        "<span class=tg>&lt;{}</span>{attrs}<span class=tg>&gt;</span>",
+        "<span class=tg>&lt;{}</span>{attrs}<span class=tg>&gt;</span>{layout}",
         escape(tag)
     );
     let children = v
@@ -326,6 +350,13 @@ mod tests {
         assert!(html.contains("mais 2 nó(s)"));
         assert!(!html.contains("<b>"));
         assert!(render_dom("não é json").contains("Não foi possível"));
+        // Layout calculado: elementos escondidos ou sem tamanho são destacados.
+        let html = render_dom(r#"{"t":"div","a":[],"c":[],"s":["none",0,0,0]}"#);
+        assert!(html.contains(r#"<span class="ly off">none 0×0</span>"#), "{html}");
+        let html = render_dom(r#"{"t":"p","a":[],"c":[],"s":["block",300,20,1]}"#);
+        assert!(html.contains("block 300×20 invisível"), "{html}");
+        let html = render_dom(r#"{"t":"p","a":[],"c":[],"s":["block",300,20,0]}"#);
+        assert!(html.contains(r#"<span class="ly">block 300×20</span>"#), "{html}");
     }
 
     #[test]

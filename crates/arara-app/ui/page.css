@@ -85,3 +85,5 @@ li.download progress { width: 100%; height: 6px; }
 .inspect .net { font: 12px ui-monospace, Menlo, Consolas, monospace; width: 100%; border-collapse: collapse; }
 .inspect .net td, .inspect .net th { padding: 3px 6px; border-bottom: 1px solid #f0f1f4; text-align: left; word-break: break-all; }
 .inspect .net tr.blk { color: #a4161a; }
+.inspect .ly { color: #8a93a3; font-size: 11px; margin-left: 6px; }
+.inspect .ly.off { color: #a4161a; }
