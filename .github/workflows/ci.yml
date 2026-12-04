@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
 
+# Um envio novo na mesma branch cancela o anterior (repositório privado:
+# minutos do Actions são cobrados, e os do macOS valem 10x).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
