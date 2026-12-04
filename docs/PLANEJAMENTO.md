@@ -318,6 +318,11 @@ contribuir upstream ou manter patches via `[patch.crates-io]` (ADR 0001).
   no perfil `dev` (em release elas já não existem).
 - O processo de conteúdo que travou não derrubou o navegador: o isolamento já funciona.
 - Com a sandbox ativa, o UOL carrega normalmente em três processos de conteúdo.
+- O .app assinado com runtime endurecido precisa da permissão `allow-jit`
+  (`tools/macos-entitlements.plist`); sem ela o JIT do SpiderMonkey falha em
+  todo processo de conteúdo e as páginas ficam em branco.
+- Ao sair depois de usar WebGL, o Servo 0.8 registra um panic do `surfman`
+  (contexto GL não destruído) na thread de WebGL. Não afeta o uso; é do motor.
 
 ## 12. Próximos passos
 

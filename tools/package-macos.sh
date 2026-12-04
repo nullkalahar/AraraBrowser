@@ -52,7 +52,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --options runtime --timestamp=none -s "$IDENTITY" "$APP"
+codesign --force --options runtime --entitlements tools/macos-entitlements.plist --timestamp=none -s "$IDENTITY" "$APP"
 codesign --verify --strict "$APP"
 
 hdiutil create -quiet -volname "Arara" -srcfolder "$APP" -ov -format UDZO "$OUT/Arara.dmg"
