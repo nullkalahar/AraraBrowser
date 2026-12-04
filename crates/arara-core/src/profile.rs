@@ -71,12 +71,11 @@ impl Profile {
         match fs::read_dir(root) {
             Ok(entries) => {
                 for entry in entries.flatten() {
-                    if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                        if let Some(name) = entry.file_name().to_str() {
-                            if is_valid_name(name) {
-                                names.push(name.to_owned());
-                            }
-                        }
+                    if entry.file_type().map(|t| t.is_dir()).unwrap_or(false)
+                        && let Some(name) = entry.file_name().to_str()
+                        && is_valid_name(name)
+                    {
+                        names.push(name.to_owned());
                     }
                 }
             },

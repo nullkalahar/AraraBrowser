@@ -1,0 +1,32 @@
+# Sites do painel de compatibilidade (um por linha). Começa pelos mais
+# acessados no Brasil e no mundo; a meta do plano é o top-1.000.
+https://www.google.com/
+https://www.youtube.com/
+https://www.wikipedia.org/
+https://pt.wikipedia.org/wiki/Brasil
+https://www.uol.com.br/
+https://g1.globo.com/
+https://www.mercadolivre.com.br/
+https://www.amazon.com.br/
+https://www.gov.br/
+https://www.bb.com.br/
+https://www.reddit.com/
+https://github.com/
+https://stackoverflow.com/
+https://www.bbc.com/
+https://www.nytimes.com/
+https://www.estadao.com.br/
+https://www.folha.uol.com.br/
+https://www.terra.com.br/
+https://www.magazineluiza.com.br/
+https://www.olx.com.br/
+https://duckduckgo.com/
+https://www.bing.com/
+https://www.netflix.com/br/
+https://www.linkedin.com/
+https://www.instagram.com/
+https://x.com/
+https://www.twitch.tv/
+https://www.cnn.com/
+https://developer.mozilla.org/
+https://example.com/

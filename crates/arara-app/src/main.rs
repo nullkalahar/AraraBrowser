@@ -393,7 +393,11 @@ impl App {
     }
 }
 
+/// Início do processo, para as métricas de desempenho (`arara::metrics`).
+pub static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 fn main() {
+    STARTED.get_or_init(std::time::Instant::now);
     // Processos de conteúdo (renderers) são este mesmo binário relançado pelo Servo.
     let mut raw = std::env::args().skip(1);
     if let Some(first) = raw.next() {

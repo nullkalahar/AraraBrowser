@@ -1,0 +1,35 @@
+name: Noturno
+
+# Painel de compatibilidade e bancada de desempenho. Dependem de rede e de
+# tempo de máquina, então rodam uma vez por dia (e sob demanda), não em todo push.
+on:
+  schedule:
+    - cron: "30 5 * * *"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  compat-bench:
+    name: Compatibilidade e desempenho (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p arara-app
+      - name: Bancada (falha se a mediana piorar mais de 15%)
+        run: python3 tools/bench.py --bin target/release/arara --runs 7
+      - name: Painel de compatibilidade
+        run: python3 tools/compat.py --bin target/release/arara
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relatorios
+          path: |
+            target/compat/index.html
+            target/compat/results.json
+            target/compat/shots/
+            target/bench/results.json

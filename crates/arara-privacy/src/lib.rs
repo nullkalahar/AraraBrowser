@@ -118,18 +118,18 @@ impl Shield {
     /// Cria o bloqueador com a lista embutida mais as listas `.txt` em `lists_dir`.
     pub fn new(lists_dir: Option<&Path>) -> Self {
         let mut lists = vec![BUILTIN_RULES.to_owned()];
-        if let Some(dir) = lists_dir {
-            if let Ok(entries) = std::fs::read_dir(dir) {
-                let mut paths: Vec<_> = entries
-                    .flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.extension().is_some_and(|e| e == "txt"))
-                    .collect();
-                paths.sort();
-                for path in paths {
-                    if let Ok(text) = std::fs::read_to_string(&path) {
-                        lists.push(text);
-                    }
+        if let Some(dir) = lists_dir
+            && let Ok(entries) = std::fs::read_dir(dir)
+        {
+            let mut paths: Vec<_> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "txt"))
+                .collect();
+            paths.sort();
+            for path in paths {
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    lists.push(text);
                 }
             }
         }
@@ -245,15 +245,14 @@ impl Shield {
 
         // AraraShield por domínio (sub-recursos). Os filtros de conteúdo valem
         // mesmo com o bloqueador de anúncios desligado.
-        if kind != ResourceType::Document {
-            if let Some(block) = url.host_str().and_then(|h| self.domains.check_host(h)) {
-                if protecting || block.category.is_content_filter() {
-                    return Decision::Block {
-                        rule: Some(block.rule),
-                        category: Some(block.category),
-                    };
-                }
-            }
+        if kind != ResourceType::Document
+            && let Some(block) = url.host_str().and_then(|h| self.domains.check_host(h))
+            && (protecting || block.category.is_content_filter())
+        {
+            return Decision::Block {
+                rule: Some(block.rule),
+                category: Some(block.category),
+            };
         }
         if !protecting {
             return Decision::Allow;

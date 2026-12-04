@@ -80,30 +80,36 @@ pub struct Shared {
     pub crashes: Option<arara_core::CrashStore>,
 }
 
+// A ordem dos campos é a ordem de destruição e importa: primeiro as webviews,
+// depois o Servo (cujo `Drop` faz o desligamento ordenado, inclusive da
+// thread de WebGL), depois os contextos GL e por último a janela. Na ordem
+// inversa, a thread de WebGL do Servo entra em pânico ao sair (surfman).
 pub struct Browser {
-    window: Rc<Window>,
+    webviews: HashMap<TabId, WebView>,
+    ui_webview: WebView,
+    popup_webview: WebView,
+    popup: Option<Popup>,
+    content_delegate: Rc<ContentDelegate>,
     servo: Servo,
-    window_ctx: Rc<WindowRenderingContext>,
     ui_ctx: Rc<OffscreenRenderingContext>,
     content_ctx: Rc<OffscreenRenderingContext>,
-    ui_webview: WebView,
-    ui_ready: bool,
     popup_ctx: Rc<OffscreenRenderingContext>,
-    popup_webview: WebView,
+    window_ctx: Rc<WindowRenderingContext>,
+    window: Rc<Window>,
+    ui_ready: bool,
     popup_ready: bool,
-    popup: Option<Popup>,
     /// Altura atual da interface em pixels CSS (cresce com a lista de sugestões).
     ui_css_height: f32,
 
     tabs: TabStrip,
-    webviews: HashMap<TabId, WebView>,
     by_webview: HashMap<WebViewId, TabId>,
     /// Abas restauradas que ainda não têm webview (carregadas ao ativar).
     pending_load: HashSet<TabId>,
+    /// Início da carga de cada aba (métricas de desempenho).
+    load_started: HashMap<TabId, std::time::Instant>,
     /// Navegações iniciadas pela omnibox (contam como "digitadas" no histórico).
     typed: HashSet<TabId>,
 
-    content_delegate: Rc<ContentDelegate>,
     events: EventQueue,
     ui_messages: Receiver<UiMessage>,
     background: Receiver<Background>,
@@ -212,6 +218,7 @@ impl Browser {
             webviews: HashMap::new(),
             by_webview: HashMap::new(),
             pending_load: HashSet::new(),
+            load_started: HashMap::new(),
             typed: HashSet::new(),
             content_delegate,
             crashes,
@@ -295,7 +302,19 @@ impl Browser {
         self.save_session(false);
     }
 
+    /// Marca a interface como pronta; na primeira vez, registra a métrica de início.
+    fn set_ui_ready(&mut self) {
+        if !self.ui_ready {
+            if let Some(start) = crate::STARTED.get() {
+                tracing::info!(target: "arara::metrics", "interface_pronta_ms={}", start.elapsed().as_millis());
+            }
+        }
+        self.ui_ready = true;
+    }
+
     fn new_webview(&mut self, tab: TabId, url: Url) -> WebView {
+        // O `Started` da primeira carga pode chegar antes do registro da webview.
+        self.load_started.insert(tab, std::time::Instant::now());
         let webview = WebViewBuilder::new(&self.servo, self.content_ctx.clone())
             .url(url)
             .hidpi_scale_factor(Scale::new(self.hidpi()))
@@ -413,6 +432,7 @@ impl Browser {
     }
 
     fn load_in_tab(&mut self, id: TabId, url: Url) {
+        self.load_started.insert(id, std::time::Instant::now());
         self.tabs.update(id, |t| {
             t.url = Some(url.clone());
             t.blocked_requests = 0;
@@ -662,7 +682,7 @@ impl Browser {
     fn handle_engine_event(&mut self, event: EngineEvent) {
         match event {
             EngineEvent::UiLoaded => {
-                self.ui_ready = true;
+                self.set_ui_ready();
                 self.ui_dirty = true;
                 if self.ui_focused {
                     self.focus_location();
@@ -714,9 +734,22 @@ impl Browser {
                 let loading = status != LoadStatus::Complete;
                 if status == LoadStatus::Started {
                     self.tabs.update(id, |t| t.blocked_requests = 0);
+                    self.load_started
+                        .entry(id)
+                        .or_insert_with(std::time::Instant::now);
                 }
                 self.tabs.update(id, |t| t.loading = loading);
                 if status == LoadStatus::Complete {
+                    if let Some(start) = self.load_started.remove(&id) {
+                        let tab = self.tabs.get(id);
+                        tracing::info!(
+                            target: "arara::metrics",
+                            "carga_ms={} bloqueados={} url={}",
+                            start.elapsed().as_millis(),
+                            tab.map_or(0, |t| t.blocked_requests),
+                            tab.and_then(|t| t.url.as_ref()).map_or("", |u| u.as_str()),
+                        );
+                    }
                     self.record_visit(id);
                 }
                 self.mark_changed();
@@ -794,7 +827,7 @@ impl Browser {
             UiMessage::Command(cmd) => self.execute(cmd),
             UiMessage::Ui(action) => match action {
                 UiAction::UiReady => {
-                    self.ui_ready = true;
+                    self.set_ui_ready();
                     self.ui_dirty = true;
                 },
                 UiAction::Navigate { input } => self.navigate_input(&input),

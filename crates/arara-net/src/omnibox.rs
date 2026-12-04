@@ -95,12 +95,11 @@ pub fn classify(input: &str, engines: &[SearchEngine]) -> Option<OmniboxInput> {
     }
 
     // Palavra-chave de buscador: "g termos".
-    if let Some((kw, rest)) = input.split_once(' ') {
-        if let Some(engine) = engines.iter().find(|e| e.keyword == kw) {
-            if !rest.trim().is_empty() {
-                return engine.search_url(rest.trim()).map(OmniboxInput::Search);
-            }
-        }
+    if let Some((kw, rest)) = input.split_once(' ')
+        && let Some(engine) = engines.iter().find(|e| e.keyword == kw)
+        && !rest.trim().is_empty()
+    {
+        return engine.search_url(rest.trim()).map(OmniboxInput::Search);
     }
 
     if let Some(url) = as_url(input) {
@@ -117,11 +116,11 @@ fn as_url(input: &str) -> Option<Url> {
     // Já tem esquema explícito.
     if let Some((scheme, _)) = input.split_once(':') {
         let scheme = scheme.to_ascii_lowercase();
-        if ALLOWED_SCHEMES.contains(&scheme.as_str()) {
-            if let Ok(url) = Url::parse(input) {
-                // "localhost:8080" seria lido como esquema "localhost".
-                return Some(url);
-            }
+        if ALLOWED_SCHEMES.contains(&scheme.as_str())
+            && let Ok(url) = Url::parse(input)
+        {
+            // "localhost:8080" seria lido como esquema "localhost".
+            return Some(url);
         }
     }
 

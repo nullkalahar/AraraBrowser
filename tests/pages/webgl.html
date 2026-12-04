@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Teste de WebGL</title>
+<canvas id="c" width="300" height="150"></canvas>
+<script>
+const gl = document.getElementById("c").getContext("webgl");
+gl.clearColor(0.1, 0.5, 0.3, 1);
+gl.clear(gl.COLOR_BUFFER_BIT);
+document.title = gl ? "WebGL ok" : "sem WebGL";
+</script>
