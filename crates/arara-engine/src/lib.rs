@@ -9,5 +9,12 @@ pub use servo::*;
 /// Servidor WebDriver (protocolo W3C) do Servo.
 pub use webdriver_server;
 
+/// Origem de uma requisição e de um documento, para decidir quem pode abrir
+/// páginas `arara://`.
+pub mod origin {
+    pub use net_traits::request::Origin as RequestOrigin;
+    pub use servo_url::ImmutableOrigin;
+}
+
 /// Versão do Servo embutida.
 pub const ENGINE_VERSION: &str = "0.8.0";

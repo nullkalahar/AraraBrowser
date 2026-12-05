@@ -135,7 +135,7 @@ impl AraraProtocol {
                 let q = query(url, "q").unwrap_or_default();
                 Reply::json(self.suggest_json(&q))
             },
-            ("newtab", "" | "/") => Reply::html(self.newtab_page()),
+            ("newtab", "" | "/") if is_document => Reply::html(self.newtab_page()),
             ("newtab", "/resolve") => {
                 let q = query(url, "q").unwrap_or_default();
                 let target = arara_net::classify(&q, &self.engines)
@@ -143,7 +143,7 @@ impl AraraProtocol {
                     .unwrap_or_default();
                 Reply::text(&target)
             },
-            ("history", _) => {
+            ("history", _) if is_document => {
                 let q = query(url, "q");
                 Reply::html(self.history_page(q.as_deref()))
             },
@@ -159,7 +159,7 @@ impl AraraProtocol {
                 }
                 Reply::redirect_page("arara://about/")
             },
-            ("about", _) => Reply::html(self.about_page()),
+            ("about", _) if is_document => Reply::html(self.about_page()),
             ("crashes", "" | "/") if is_document => Reply::html(self.crashes_page()),
             ("crashes", "/clear") => {
                 if !self.authorized(url) {
@@ -170,8 +170,8 @@ impl AraraProtocol {
                 }
                 Reply::redirect_page("arara://crashes/")
             },
-            ("bookmarks", _) => Reply::html(self.bookmarks_page()),
-            ("devtools", _) => Reply::html(self.devtools_page()),
+            ("bookmarks", _) if is_document => Reply::html(self.bookmarks_page()),
+            ("devtools", _) if is_document => Reply::html(self.devtools_page()),
             ("inspect", "" | "/") if is_document => {
                 let refresh = format!("arara://inspect/refresh?t={}", self.token);
                 let style = format!("arara://inspect/style?t={}&n=", self.token);
@@ -729,6 +729,57 @@ document.getElementById("f").addEventListener("submit", async (e) => {{
     }
 }
 
+/// Quem pediu uma página interna. O Servo dá origem opaca às cargas do
+/// próprio navegador e também a `arara:`, `file:`, `data:` e iframes com
+/// `sandbox`; só sites `http(s)` têm origem com esquema, host e porta.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Initiator {
+    Opaque,
+    Web,
+}
+
+/// Que tipo de carga é.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadKind {
+    TopLevel,
+    Frame,
+    Subresource,
+}
+
+/// Páginas que um site pode abrir em navegação de topo: a de bloqueio, para
+/// a qual o próprio AraraShield redireciona a partir da origem do site.
+const WEB_REACHABLE: &[&str] = &["blocked"];
+
+/// Regras de acesso às páginas `arara://`:
+/// - nenhuma vai dentro de frame (nenhuma página interna usa iframe; evita
+///   clickjacking em `arara://settings` embutido por um site);
+/// - sites não as leem por `fetch` nem navegam até elas, exceto a de bloqueio;
+/// - páginas com dados (histórico, favoritos…) só saem como documento
+///   (`handle`, `is_document`), e os comandos exigem o token (`authorized`).
+pub fn internal_load_allowed(host: &str, initiator: Initiator, kind: LoadKind) -> bool {
+    match (initiator, kind) {
+        (_, LoadKind::Frame) => false,
+        (Initiator::Web, LoadKind::TopLevel) => WEB_REACHABLE.contains(&host),
+        (Initiator::Web, LoadKind::Subresource) => false,
+        (Initiator::Opaque, _) => true,
+    }
+}
+
+fn initiator(request: &Request) -> Initiator {
+    use servo::origin::{ImmutableOrigin, RequestOrigin};
+    let origin = match &request.origin {
+        RequestOrigin::Origin(o) => Some(o),
+        RequestOrigin::Client => request.client.as_ref().and_then(|c| match &c.origin {
+            RequestOrigin::Origin(o) => Some(o),
+            RequestOrigin::Client => None,
+        }),
+    };
+    match origin {
+        Some(ImmutableOrigin::Tuple(..)) => Initiator::Web,
+        None | Some(ImmutableOrigin::Opaque(_)) => Initiator::Opaque,
+    }
+}
+
 impl ProtocolHandler for AraraProtocol {
     fn load<'a>(
         &'a self,
@@ -738,8 +789,28 @@ impl ProtocolHandler for AraraProtocol {
     ) -> Pin<Box<dyn Future<Output = Response> + Send + 'a>> {
         let servo_url = request.current_url();
         let url = servo_url.as_url().clone();
-        let is_document = format!("{:?}", request.destination) == "Document";
-        let reply = self.handle(&url, is_document);
+        let destination = format!("{:?}", request.destination);
+        let is_document = destination == "Document";
+        let nested = request
+            .client
+            .as_ref()
+            .is_some_and(|c| c.is_nested_browsing_context);
+        let kind = match destination.as_str() {
+            "Document" if !nested => LoadKind::TopLevel,
+            "Document" | "IFrame" | "Frame" | "Embed" | "Object" => LoadKind::Frame,
+            _ => LoadKind::Subresource,
+        };
+        let who = initiator(request);
+        let host = url.host_str().unwrap_or("");
+        let reply = if internal_load_allowed(host, who, kind) {
+            self.handle(&url, is_document)
+        } else {
+            tracing::warn!(
+                "página interna recusada: {host}{} ({who:?}, {kind:?})",
+                url.path()
+            );
+            Reply::forbidden()
+        };
 
         let response = if reply.status == 404 {
             Response::network_error(NetworkError::ResourceLoadError(
@@ -995,6 +1066,21 @@ fn open_folder(dir: &std::path::Path) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn web_pages_cannot_frame_fetch_or_open_internal_pages() {
+        use super::{Initiator::*, LoadKind::*, internal_load_allowed as ok};
+        // Navegador (omnibox, F12) e páginas internas: tudo, menos frames.
+        assert!(ok("settings", Opaque, TopLevel));
+        assert!(ok("ui", Opaque, Subresource));
+        assert!(!ok("settings", Opaque, Frame));
+        // Sites: nada de frame, fetch ou navegação, exceto a página de bloqueio.
+        assert!(!ok("settings", Web, Frame));
+        assert!(!ok("ui", Web, Subresource));
+        assert!(!ok("history", Web, TopLevel));
+        assert!(ok("blocked", Web, TopLevel));
+        assert!(!ok("blocked", Web, Frame));
+    }
+
     use super::*;
 
     #[test]

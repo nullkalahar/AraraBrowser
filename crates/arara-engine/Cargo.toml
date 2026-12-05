@@ -9,6 +9,9 @@ publish.workspace = true
 [dependencies]
 # Servidor WebDriver do Servo (patch: só em 127.0.0.1; ver patches/README.md).
 servo-webdriver-server = "=0.8.0"
+# Origem de quem pede uma página interna (ver `arara-app/src/protocol.rs`).
+servo-net-traits = "=0.8.0"
+servo-url = "=0.8.0"
 crossbeam-channel = "0.5"
 servo.workspace = true
 url.workspace = true

@@ -386,6 +386,8 @@ dependencies = [
  "crossbeam-channel",
  "euclid",
  "servo",
+ "servo-net-traits",
+ "servo-url",
  "servo-webdriver-server",
  "tracing",
  "url",
