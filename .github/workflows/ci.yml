@@ -65,17 +65,14 @@ jobs:
           # O bindgen (mozangle) precisa do libclang da mesma versão dos headers
           # do clang instalado; a imagem traz outros LLVM.
           echo "LIBCLANG_PATH=$(dirname "$(readlink -f "$(command -v clang)")")/../lib" >> "$GITHUB_ENV"
-      # A STL do Visual Studio da imagem exige um Clang mais novo que o da
-      # imagem; o bindgen só lê os headers para gerar tipos, então a checagem
-      # de versão pode ser desligada (define oficial da Microsoft).
-      # GStreamer oficial extraído (sem instalar) em .toolchain/gstreamer;
-      # a extração fica em cache entre execuções.
+      # GStreamer oficial extraído (sem instalar) em .toolchain/gstreamer. Os
+      # pacotes baixados (SHA-256 conferido) ficam em cache; extrair é rápido.
       - name: Cache do GStreamer (macOS/Windows)
         if: runner.os != 'Linux'
         uses: actions/cache@v4
         with:
-          path: .toolchain/gstreamer
-          key: gstreamer-${{ runner.os }}-${{ hashFiles('tools/gstreamer.sh', 'tools/gstreamer.ps1') }}
+          path: .toolchain/downloads
+          key: gstreamer-dl-${{ runner.os }}-${{ hashFiles('tools/gstreamer.sh', 'tools/gstreamer.ps1') }}
       - name: GStreamer (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -85,6 +82,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./tools/gstreamer.ps1
+      # A STL do Visual Studio da imagem exige um Clang mais novo que o da
+      # imagem; o bindgen só lê os headers para gerar tipos, então a checagem
+      # de versão pode ser desligada (define oficial da Microsoft).
       - name: Bindgen com a STL do Visual Studio (Windows)
         if: runner.os == 'Windows'
         shell: bash

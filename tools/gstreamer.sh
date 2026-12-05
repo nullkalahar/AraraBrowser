@@ -35,12 +35,12 @@ FW="$DEST/GStreamer.framework/Versions/1.0"
 env_lines() {
   echo "export ARARA_GSTREAMER_FRAMEWORK=\"$FW\""
   echo "export PKG_CONFIG_PATH=\"$FW/lib/pkgconfig\${PKG_CONFIG_PATH:+:\$PKG_CONFIG_PATH}\""
-  # O framework traz o próprio pkg-config; sem Homebrew não haveria outro.
-  if [[ -x "$FW/bin/pkg-config" ]]; then
-    echo "export PKG_CONFIG=\"$FW/bin/pkg-config\""
+  # O framework não traz pkg-config e o ambiente não usa Homebrew: sem um
+  # pkg-config no PATH, usa o mínimo do repositório (tools/pkg-config.py).
+  if ! command -v pkg-config >/dev/null 2>&1; then
+    echo "export PKG_CONFIG=\"$PWD/tools/pkg-config.py\""
   fi
   # Para rodar o binário de desenvolvimento (fora do .app) com o framework extraído.
-  echo "export DYLD_FALLBACK_LIBRARY_PATH=\"$FW/lib\${DYLD_FALLBACK_LIBRARY_PATH:+:\$DYLD_FALLBACK_LIBRARY_PATH}\""
   echo "export GST_PLUGIN_SYSTEM_PATH=\"$FW/lib/gstreamer-1.0\""
 }
 
@@ -101,7 +101,7 @@ elif [[ "${1:-}" == "--github-env" ]]; then
   # Valores já resolvidos, no formato do $GITHUB_ENV (NOME=valor).
   (
     eval "$(env_lines)"
-    for v in ARARA_GSTREAMER_FRAMEWORK PKG_CONFIG_PATH PKG_CONFIG DYLD_FALLBACK_LIBRARY_PATH GST_PLUGIN_SYSTEM_PATH; do
+    for v in ARARA_GSTREAMER_FRAMEWORK PKG_CONFIG_PATH PKG_CONFIG GST_PLUGIN_SYSTEM_PATH; do
       if [[ -n "${!v:-}" ]]; then echo "$v=${!v}"; fi
     done
   )

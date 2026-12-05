@@ -473,6 +473,20 @@ mod imp {
                 },
                 None => None,
             };
+            // Som (ADR 0017): a pasta do socket do PulseAudio/PipeWire. Pode
+            // estar em /tmp também, então o descritor vem antes da montagem.
+            let sound = super::super::sound_socket_dir(
+                std::env::var_os("PULSE_SERVER").as_deref(),
+                std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+            )
+            .filter(|d| d.is_dir())
+            .and_then(|d| {
+                let c = cpath(&d).ok()?;
+                // SAFETY: `c` vive até o fim da chamada.
+                let fd =
+                    unsafe { libc::open(c.as_ptr(), libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+                (fd >= 0).then_some((d, fd))
+            });
             let exe_dir = std::env::current_exe()?
                 .parent()
                 .map(Path::to_path_buf)
@@ -507,14 +521,12 @@ mod imp {
             if !exe_dir.starts_with("/usr") && !exe_dir.starts_with("/opt") {
                 bind(&exe_dir, &target(&root, &exe_dir, true)?, true)?;
             }
-            // Som (ADR 0017): a pasta do socket do PulseAudio/PipeWire, só
-            // leitura (conectar a um socket Unix não precisa de escrita).
-            let sound = super::super::sound_socket_dir(
-                std::env::var_os("PULSE_SERVER").as_deref(),
-                std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
-            );
-            if let Some(dir) = sound.filter(|d| d.is_dir()) {
-                bind(&dir, &target(&root, &dir, true)?, true)?;
+            // Só leitura: conectar a um socket Unix não precisa de escrita.
+            if let Some((dir, fd)) = sound {
+                let src = PathBuf::from(format!("/proc/self/fd/{fd}"));
+                bind(&src, &target(&root, &dir, true)?, true)?;
+                // SAFETY: fecha o descritor que abrimos acima.
+                unsafe { libc::close(fd) };
             }
             if let (Some(dir), Some(fd)) = (&ipc_dir, ipc_fd) {
                 let src = PathBuf::from(format!("/proc/self/fd/{fd}"));

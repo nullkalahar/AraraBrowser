@@ -34,11 +34,12 @@ pub const ENGINE_VERSION: &str = "0.8.0";
 /// Animations (`Element.animate` sem `finished`/`getAnimations`; expor pela
 /// metade faz sites que detectam a API quebrarem de outro jeito).
 pub fn arara_preferences() -> Preferences {
-    let mut prefs = Preferences::default();
-    prefs.dom_intersection_observer_enabled = true;
-    prefs.dom_adoptedstylesheet_enabled = true;
-    prefs.dom_fontface_enabled = true;
-    prefs
+    Preferences {
+        dom_intersection_observer_enabled: true,
+        dom_adoptedstylesheet_enabled: true,
+        dom_fontface_enabled: true,
+        ..Preferences::default()
+    }
 }
 
 #[cfg(test)]

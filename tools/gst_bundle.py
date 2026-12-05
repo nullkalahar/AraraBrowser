@@ -48,7 +48,7 @@ def log(msg):
 # ---------------------------------------------------------------- macOS
 
 def macho_deps(path):
-    """Dependências @rpath/... de um Mach-O (via otool -L)."""
+    """Nomes das dependências @rpath/<nome> de um Mach-O (via otool -L)."""
     out = subprocess.run(["otool", "-L", path], check=True, capture_output=True, text=True).stdout
     deps = []
     for line in out.splitlines()[1:]:
@@ -71,41 +71,49 @@ def macho_rpaths(path):
     return rpaths
 
 
+def macho_archs(path):
+    out = subprocess.run(["lipo", "-archs", path], check=True, capture_output=True, text=True).stdout
+    return out.split()
+
+
+def copy_thin(src, dst, archs):
+    """Copia `src` para `dst` só com as arquiteturas do binário do Arara."""
+    have = macho_archs(src)
+    if len(archs) == 1 and len(have) > 1 and archs[0] in have:
+        subprocess.run(["lipo", src, "-thin", archs[0], "-output", dst], check=True)
+    else:
+        shutil.copy2(src, dst)
+    os.chmod(dst, 0o755)
+
+
 def bundle_macos(gst, binary, out):
     os.makedirs(out, exist_ok=True)
-    plugdir = os.path.join(gst, "lib", "gstreamer-1.0")
-    missing, todo = [], []
+    archs = macho_archs(binary)
+    libdir = os.path.join(gst, "lib")
+    plugdir = os.path.join(libdir, "gstreamer-1.0")
+    missing, queue = [], [binary]
     for p in COMMON + MACOS:
         src = os.path.join(plugdir, f"lib{p}.dylib")
         if os.path.exists(src):
             dst = os.path.join(out, os.path.basename(src))
-            shutil.copy2(src, dst)
-            os.chmod(dst, 0o755)
-            todo.append(dst)
+            copy_thin(src, dst, archs)
+            queue.append(dst)
         else:
             missing.append(p)
-    # Fecho: tudo que for @rpath/<rel> é procurado em <gst>/<rel> e copiado
-    # para <out>/<basename>; o binário e os plugins ganham um rpath que acha
-    # `lib/<basename>` a partir de onde estão.
+    # Fecho: os nomes de instalação são @rpath/<nome>; tudo que existir em
+    # <gst>/lib vai para <out>, uma pasta só.
     seen = set()
-    queue = [binary] + todo
     while queue:
-        cur = queue.pop()
-        for rel in macho_deps(cur):
-            if rel in seen:
+        for name in macho_deps(queue.pop()):
+            if name in seen:
                 continue
-            seen.add(rel)
-            src = os.path.join(gst, rel)
-            if not os.path.exists(src):
-                # Bibliotecas do próprio Arara/Servo também podem vir como @rpath.
-                continue
-            dst = os.path.join(out, os.path.basename(rel))
-            if not os.path.exists(dst):
-                shutil.copy2(os.path.realpath(src), dst)
-                os.chmod(dst, 0o755)
+            seen.add(name)
+            src = os.path.join(libdir, name)
+            dst = os.path.join(out, name)
+            if os.path.exists(src) and not os.path.exists(dst):
+                copy_thin(os.path.realpath(src), dst, archs)
                 queue.append(dst)
-    # Os nomes de instalação são @rpath/lib/<x>.dylib: com o rpath igual à
-    # pasta-mãe de lib/, todos se acham.
+    # Bibliotecas e plugins na mesma pasta: rpath = a própria pasta.
     for f in sorted(os.listdir(out)):
         path = os.path.join(out, f)
         if not f.endswith(".dylib"):
@@ -113,14 +121,16 @@ def bundle_macos(gst, binary, out):
         for rp in macho_rpaths(path):
             subprocess.run(["install_name_tool", "-delete_rpath", rp, path], check=True,
                            stderr=subprocess.DEVNULL)
-        subprocess.run(["install_name_tool", "-add_rpath", "@loader_path/..", path], check=True,
+        subprocess.run(["install_name_tool", "-add_rpath", "@loader_path", path], check=True,
                        stderr=subprocess.DEVNULL)
-    # Binário: tira rpaths absolutos da máquina de build e aponta para MacOS/.
+    # Binário: tira rpaths absolutos da máquina de build e aponta para MacOS/lib.
+    rel = os.path.relpath(out, os.path.dirname(binary))
+    want = "@executable_path" if rel == "." else f"@executable_path/{rel}"
     for rp in macho_rpaths(binary):
         if rp.startswith("/"):
             subprocess.run(["install_name_tool", "-delete_rpath", rp, binary], check=True)
-    if "@executable_path" not in macho_rpaths(binary):
-        subprocess.run(["install_name_tool", "-add_rpath", "@executable_path", binary], check=True)
+    if want not in macho_rpaths(binary):
+        subprocess.run(["install_name_tool", "-add_rpath", want, binary], check=True)
     return missing
 
 

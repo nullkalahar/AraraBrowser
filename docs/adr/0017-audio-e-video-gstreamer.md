@@ -22,8 +22,16 @@ WebRender. Sem a feature, usa um backend vazio.
   `tools/gst_bundle.py`, que copia para `Arara.app/Contents/MacOS/lib` só os
   plugins que o Servo carrega (`servo/gstreamer_plugin_lists`) e o fecho das
   bibliotecas de que eles e o binário dependem (via `otool -L`); os rpaths
-  absolutos da máquina de build saem e entram `@executable_path` /
-  `@loader_path/..`. Cada `.dylib` é assinada antes do `.app`.
+  absolutos da máquina de build saem e entram `@executable_path/lib` (binário)
+  e `@loader_path` (bibliotecas). Bibliotecas universais são
+  afinadas (`lipo -thin`) para a arquitetura do binário. Cada `.dylib` é
+  assinada antes do `.app`. O framework não traz `pkg-config`; sem um no PATH,
+  `tools/gstreamer.sh --env` aponta `PKG_CONFIG` para `tools/pkg-config.py`
+  (só `--libs`/`--cflags`/`--modversion`/`--variable` e `Requires`). O
+  `build.rs` do `arara-app` põe um rpath para o framework extraído no binário
+  de desenvolvimento e nos testes. Fora do `.app`, os processos de conteúdo
+  não leem o framework (a sandbox só libera a pasta do executável): para
+  testar mídia sem empacotar, use `--single-process`.
 - **Windows:** `tools/gstreamer.ps1` baixa os MSI oficiais (MSVC x86_64), confere
   o SHA-256 e os extrai com `msiexec /a` (instalação administrativa: copia os
   arquivos, não registra nada). O mesmo `gst_bundle.py` lê a tabela de imports
