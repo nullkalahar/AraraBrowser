@@ -19,6 +19,9 @@ arara-download.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 arara-sandbox = { path = "../arara-sandbox" }
 arara-storage.workspace = true
+arara-platform.workspace = true
+# Idioma do sistema para o catálogo de textos (i18n).
+sys-locale = "0.3.2"
 # Todo acesso ao motor passa pelo arara-engine.
 servo = { path = "../arara-engine", package = "arara-engine" }
 winit.workspace = true

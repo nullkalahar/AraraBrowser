@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="{{t:meta.lang}}">
 <head>
 <meta charset="utf-8">
 <title>Arara popup</title>
@@ -77,7 +77,7 @@ function show(p) {
     if (selected >= 0) highlight(selected);
   } else {
     const box = el("div", "dialog");
-    box.append(el("div", "origin", p.origin ? p.origin + " diz:" : "Esta página diz:"));
+    box.append(el("div", "origin", p.origin ? {{j:popup.says}}.replace("{0}", p.origin) : {{j:popup.page_says}}));
     box.append(el("div", "msg", p.message));
     let input = null;
     if (p.kind === "prompt") {
@@ -87,7 +87,7 @@ function show(p) {
     }
     const buttons = el("div", "buttons");
     if (p.kind !== "alert") {
-      const cancel = el("button", "", "Cancelar");
+      const cancel = el("button", "", {{j:popup.cancel}});
       cancel.addEventListener("click", () => respond({ ok: false }));
       buttons.append(cancel);
     }

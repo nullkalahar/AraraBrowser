@@ -4,6 +4,10 @@
 //! - `arara://ui/cmd?t=TOKEN&c=JSON` — canal UI → núcleo.
 //! - `arara://ui/suggest?t=TOKEN&q=...` — sugestões da omnibox.
 //! - `arara://newtab`, `arara://history`, `arara://about` — páginas internas.
+//! - `arara://welcome` — primeira execução (buscador, relatórios, importar,
+//!   navegador padrão); `arara://import` — importar de outro navegador.
+//! - `arara://report` — "Site não funciona": mostra e envia o relatório.
+//! - `arara://about/licencas` e `arara://about/privacidade`.
 //!
 //! Segurança: os endpoints `ui/cmd` e `ui/suggest` exigem um token aleatório
 //! de 128 bits gerado a cada execução e embutido apenas na página da
@@ -26,6 +30,9 @@ use servo::protocol_handler::{
 };
 use url::Url;
 
+mod firstrun;
+
+use crate::i18n::{t, tf};
 use crate::ui::UiMessage;
 
 const TOOLBAR_HTML: &str = include_str!("../ui/toolbar.html");
@@ -52,6 +59,8 @@ pub struct AraraProtocol {
     downloads: arara_download::Manager,
     crash_upload: crate::crash_upload::SharedStatus,
     inspector: Arc<crate::inspector::Inspector>,
+    report: crate::report::Shared,
+    default_status: Mutex<Option<(std::time::Instant, arara_platform::default_browser::Status)>>,
 }
 
 impl AraraProtocol {
@@ -71,6 +80,7 @@ impl AraraProtocol {
         downloads: arara_download::Manager,
         crash_upload: crate::crash_upload::SharedStatus,
         inspector: Arc<crate::inspector::Inspector>,
+        report: crate::report::Shared,
     ) -> Self {
         AraraProtocol {
             token,
@@ -86,6 +96,8 @@ impl AraraProtocol {
             downloads,
             crash_upload,
             inspector,
+            report,
+            default_status: Mutex::new(None),
         }
     }
 
@@ -107,9 +119,11 @@ impl AraraProtocol {
         let path = url.path();
         match (host, path) {
             ("ui", "/toolbar.html") if is_document => {
-                Reply::html(TOOLBAR_HTML.replace("{{TOKEN}}", &self.token))
+                Reply::html(localize(TOOLBAR_HTML).replace("{{TOKEN}}", &self.token))
             },
-            ("ui", "/popup.html") if is_document => Reply::html(POPUP_HTML.replace("{{TOKEN}}", &self.token)),
+            ("ui", "/popup.html") if is_document => {
+                Reply::html(localize(POPUP_HTML).replace("{{TOKEN}}", &self.token))
+            },
             ("ui", "/cmd") => {
                 if !self.authorized(url) {
                     return Reply::forbidden();
@@ -159,7 +173,45 @@ impl AraraProtocol {
                 }
                 Reply::redirect_page("arara://about/")
             },
+            ("about", "/licencas" | "/licenses") if is_document => Reply::html(firstrun::licenses_page()),
+            ("about", "/privacidade" | "/privacy") if is_document => Reply::html(firstrun::privacy_page()),
             ("about", _) if is_document => Reply::html(self.about_page()),
+            ("welcome", "" | "/") if is_document => Reply::html(self.welcome_page()),
+            ("welcome", "/save") => {
+                if !self.authorized(url) {
+                    return Reply::forbidden();
+                }
+                Reply::html(self.welcome_save(url))
+            },
+            ("import", "" | "/") if is_document => Reply::html(self.import_page(None)),
+            ("import", "/run") => {
+                if !self.authorized(url) {
+                    return Reply::forbidden();
+                }
+                let results = self.run_imports(url);
+                Reply::html(self.import_page(Some(&results)))
+            },
+            ("report", "" | "/") if is_document => Reply::html(self.report_page()),
+            ("report", "/send") => {
+                if !self.authorized(url) {
+                    return Reply::forbidden();
+                }
+                self.send_report(url);
+                Reply::redirect_page("arara://report/sent")
+            },
+            ("report", "/sent") if is_document => Reply::html(self.report_sent_page()),
+            ("settings", "/default") => {
+                if !self.authorized(url) {
+                    return Reply::forbidden();
+                }
+                let msg = self.make_default();
+                if let Ok(mut cache) = self.default_status.lock() {
+                    *cache = None;
+                }
+                let mut back = Url::parse("arara://settings/").expect("URL fixa válida");
+                back.query_pairs_mut().append_pair("default", &msg);
+                Reply::redirect_page(back.as_str())
+            },
             ("crashes", "" | "/") if is_document => Reply::html(self.crashes_page()),
             ("crashes", "/clear") => {
                 if !self.authorized(url) {
@@ -175,7 +227,7 @@ impl AraraProtocol {
             ("inspect", "" | "/") if is_document => {
                 let refresh = format!("arara://inspect/refresh?t={}", self.token);
                 let style = format!("arara://inspect/style?t={}&n=", self.token);
-                Reply::html(page("Inspetor", &self.inspector.page(&refresh, &style)))
+                Reply::html(page(t("inspect.title"), &self.inspector.page(&refresh, &style)))
             },
             ("inspect", "/refresh") => {
                 if !self.authorized(url) {
@@ -183,10 +235,10 @@ impl AraraProtocol {
                 }
                 self.notify(UiMessage::Command(arara_core::Command::InspectRefresh));
                 // A leitura do DOM é assíncrona: volta ao inspetor logo depois.
-                Reply::html(
-                    r#"<!DOCTYPE html><meta http-equiv="refresh" content="1;url=arara://inspect/"><p>Lendo a página…</p>"#
-                        .to_owned(),
-                )
+                Reply::html(format!(
+                    r#"<!DOCTYPE html><meta http-equiv="refresh" content="1;url=arara://inspect/"><p>{}</p>"#,
+                    t("common.reading_page")
+                ))
             },
             ("inspect", "/style") => {
                 if !self.authorized(url) {
@@ -196,10 +248,10 @@ impl AraraProtocol {
                     return Reply::forbidden();
                 };
                 self.notify(UiMessage::Command(arara_core::Command::InspectStyle { node }));
-                Reply::html(
-                    r#"<!DOCTYPE html><meta http-equiv="refresh" content="1;url=arara://inspect/#estilos"><p>Lendo o estilo…</p>"#
-                        .to_owned(),
-                )
+                Reply::html(format!(
+                    r#"<!DOCTYPE html><meta http-equiv="refresh" content="1;url=arara://inspect/#estilos"><p>{}</p>"#,
+                    t("common.reading_style")
+                ))
             },
             ("downloads", "" | "/") if is_document => Reply::html(self.downloads_page()),
             ("downloads", action @ ("/cancel" | "/reveal" | "/clear" | "/folder")) => {
@@ -224,9 +276,9 @@ impl AraraProtocol {
                 }
                 Reply::redirect_page("arara://downloads/")
             },
-            ("settings", "" | "/") if is_document => {
-                Reply::html(self.settings_page(query(url, "msg").as_deref()))
-            },
+            ("settings", "" | "/") if is_document => Reply::html(
+                self.settings_page(query(url, "msg").as_deref(), query(url, "default").as_deref()),
+            ),
             ("settings", "/save") => {
                 if !self.authorized(url) {
                     return Reply::forbidden();
@@ -303,6 +355,8 @@ impl AraraProtocol {
         s.devtools_enabled = checked("devtools");
         s.crash_upload = checked("crash_upload");
         s.auto_install_updates = checked("auto_update");
+        s.language = query(url, "language").filter(|l| crate::i18n::Lang::from_tag(l).is_some());
+        crate::i18n::set(crate::i18n::Lang::detect(s.language.as_deref()));
         crate::updates::set_install_on_exit(s.auto_install_updates);
         let domains = |k: &str| -> Vec<String> {
             let mut v: Vec<String> = query(url, k)
@@ -325,66 +379,77 @@ impl AraraProtocol {
         self.notify(UiMessage::Ui(crate::ui::UiAction::SettingsChanged));
     }
 
-    fn settings_page(&self, msg: Option<&str>) -> String {
+    fn settings_page(&self, msg: Option<&str>, default_msg: Option<&str>) -> String {
         let s = self.settings.lock().map(|s| s.clone()).unwrap_or_default();
         let check = |b: bool| if b { "checked" } else { "" };
-        let mut options = String::new();
-        for e in &self.engines {
-            let sel = if e.keyword == s.search_engine {
+        let options = self.engine_options(&s.search_engine);
+        let notice = match msg {
+            Some("salvo") => format!(r#"<p class="notice">{}</p>"#, t("settings.saved")),
+            Some("limpo") => format!(r#"<p class="notice">{}</p>"#, t("settings.cleared")),
+            _ => String::new(),
+        };
+        let token = escape(&self.token);
+        let lang_option = |value: &str, label: &str| {
+            let sel = if s.language.as_deref().unwrap_or("") == value {
                 "selected"
             } else {
                 ""
             };
-            options.push_str(&format!(
-                r#"<option value="{}" {sel}>{}</option>"#,
-                escape(&e.keyword),
-                escape(&e.name)
-            ));
-        }
-        let notice = match msg {
-            Some("salvo") => r#"<p class="notice">Configurações salvas.</p>"#,
-            Some("limpo") => r#"<p class="notice">Dados de navegação apagados.</p>"#,
-            _ => "",
+            format!(r#"<option value="{value}" {sel}>{label}</option>"#)
         };
-        let token = escape(&self.token);
+        let languages = format!(
+            "{}{}{}",
+            lang_option("", t("settings.language_auto")),
+            lang_option("pt-BR", "Português (Brasil)"),
+            lang_option("en", "English")
+        );
+        let default_section = self.default_browser_section(default_msg);
         let body = format!(
-            r#"<main><h1>Configurações</h1>{notice}
+            r#"<main><h1>{title}</h1>{notice}
 <form class="settings" action="arara://settings/save">
 <input type="hidden" name="t" value="{token}">
-<section><h2>Busca</h2>
-<label>Buscador padrão <select name="engine">{options}</select></label></section>
-<section><h2>Privacidade e segurança</h2>
-<label><input type="checkbox" name="shield" {}> Bloquear rastreadores e anúncios</label>
-<label><input type="checkbox" name="strip" {}> Remover parâmetros de rastreamento dos links (utm_*, fbclid…)</label>
-<label><input type="checkbox" name="https_only" {}> Usar sempre HTTPS (modo só-HTTPS)</label>
-<label><input type="checkbox" name="crash_upload" {}> Enviar relatórios de travamento para ajudar a corrigir o Arara</label>
-<p class="hint">Vai o motivo do travamento, a versão, o sistema e o endereço da página sem parâmetros. Caminhos da sua pasta pessoal são removidos. Veja os relatórios em <a href="arara://crashes/">arara://crashes</a>.</p></section>
+<section><h2>{search}</h2>
+<label>{engine} <select name="engine">{options}</select></label></section>
+<section><h2>{privacy}</h2>
+<label><input type="checkbox" name="shield" {}> {shield}</label>
+<label><input type="checkbox" name="strip" {}> {strip}</label>
+<label><input type="checkbox" name="https_only" {}> {https_only}</label>
+<label><input type="checkbox" name="crash_upload" {}> {crash_upload}</label>
+<p class="hint">{crash_hint}</p>
+<p class="hint">{privacy_link}</p></section>
 <section><h2>AraraShield</h2>
-<p class="hint">Bloqueio por domínio, com as mesmas categorias do app AraraShield.</p>
-<label><input type="checkbox" name="shield_ads" {}> Publicidade e pop-ups</label>
-<label><input type="checkbox" name="shield_tracking" {}> Rastreadores e telemetria</label>
-<label><input type="checkbox" name="shield_gambling" {}> Apostas e cassinos</label>
-<label><input type="checkbox" name="shield_family" {}> Proteção familiar (conteúdo adulto e SafeSearch)</label>
-<label class="block">Sempre permitir (um domínio por linha)<textarea name="shield_allow" rows="4">{}</textarea></label>
-<label class="block">Sempre bloquear (um domínio por linha)<textarea name="shield_deny" rows="4">{}</textarea></label></section>
-<section><h2>Ao iniciar</h2>
-<label><input type="checkbox" name="restore" {}> Reabrir as abas da sessão anterior</label></section>
-<section><h2>Atualizações</h2>
-<label><input type="checkbox" name="auto_update" {}> Instalar atualizações automaticamente ao fechar o Arara</label>
-<p class="hint">Só pacotes com assinatura e SHA-256 verificados. Veja <a href="arara://about/">arara://about</a>.</p></section>
-<section><h2>Desenvolvedor</h2>
-<label><input type="checkbox" name="devtools" {}> Ativar ferramentas de desenvolvedor (vale ao reiniciar)</label>
-<p class="hint">Escuta só em 127.0.0.1 e aceita conexão apenas depois de F12. Veja <a href="arara://devtools/">arara://devtools</a>.</p></section>
-<button type="submit">Salvar</button>
+<p class="hint">{shield_hint}</p>
+<label><input type="checkbox" name="shield_ads" {}> {shield_ads}</label>
+<label><input type="checkbox" name="shield_tracking" {}> {shield_tracking}</label>
+<label><input type="checkbox" name="shield_gambling" {}> {shield_gambling}</label>
+<label><input type="checkbox" name="shield_family" {}> {shield_family}</label>
+<label class="block">{shield_allow}<textarea name="shield_allow" rows="4">{}</textarea></label>
+<label class="block">{shield_deny}<textarea name="shield_deny" rows="4">{}</textarea></label></section>
+<section><h2>{startup}</h2>
+<label><input type="checkbox" name="restore" {}> {restore}</label></section>
+<section><h2>{language}</h2>
+<label>{language} <select name="language">{languages}</select></label>
+<p class="hint">{language_hint}</p></section>
+<section><h2>{updates}</h2>
+<label><input type="checkbox" name="auto_update" {}> {auto_update}</label>
+<p class="hint">{updates_hint}</p></section>
+<section><h2>{developer}</h2>
+<label><input type="checkbox" name="devtools" {}> {devtools}</label>
+<p class="hint">{devtools_hint}</p></section>
+<button type="submit">{save}</button>
 </form>
+{default_section}
+<section class="settings"><h2>{import}</h2>
+<p class="hint">{import_hint}</p>
+<p><a class="button" href="arara://import/">{import}</a></p></section>
 <form class="settings" action="arara://settings/clear">
 <input type="hidden" name="t" value="{token}">
-<section><h2>Limpar dados de navegação</h2>
-<label>Período <select name="range">
-<option value="hour">Última hora</option><option value="day">Últimas 24 horas</option>
-<option value="week">Últimos 7 dias</option><option value="all">Todo o período</option></select></label>
-<p class="hint">Apaga o histórico do período. "Todo o período" também apaga cookies e dados de sites.</p></section>
-<button type="submit">Limpar dados</button>
+<section><h2>{clear_title}</h2>
+<label>{range} <select name="range">
+<option value="hour">{hour}</option><option value="day">{day}</option>
+<option value="week">{week}</option><option value="all">{all}</option></select></label>
+<p class="hint">{clear_hint}</p></section>
+<button type="submit">{clear_button}</button>
 </form></main>"#,
             check(s.shield_enabled),
             check(s.strip_tracking_params),
@@ -399,8 +464,59 @@ impl AraraProtocol {
             check(s.restore_session),
             check(s.auto_install_updates),
             check(s.devtools_enabled),
+            title = t("settings.title"),
+            search = t("settings.search"),
+            engine = t("settings.engine"),
+            privacy = t("settings.privacy"),
+            shield = t("settings.shield"),
+            strip = t("settings.strip"),
+            https_only = t("settings.https_only"),
+            crash_upload = t("settings.crash_upload"),
+            crash_hint = t("settings.crash_hint"),
+            privacy_link = t("settings.privacy_link"),
+            shield_hint = t("settings.shield_hint"),
+            shield_ads = t("settings.shield_ads"),
+            shield_tracking = t("settings.shield_tracking"),
+            shield_gambling = t("settings.shield_gambling"),
+            shield_family = t("settings.shield_family"),
+            shield_allow = t("settings.shield_allow"),
+            shield_deny = t("settings.shield_deny"),
+            startup = t("settings.startup"),
+            restore = t("settings.restore"),
+            language = t("settings.language"),
+            language_hint = t("settings.language_hint"),
+            updates = t("settings.updates"),
+            auto_update = t("settings.auto_update"),
+            updates_hint = t("settings.updates_hint"),
+            developer = t("settings.developer"),
+            devtools = t("settings.devtools"),
+            devtools_hint = t("settings.devtools_hint"),
+            save = t("settings.save"),
+            import = t("settings.import"),
+            import_hint = t("settings.import_hint"),
+            clear_title = t("settings.clear_title"),
+            range = t("settings.range"),
+            hour = t("settings.range_hour"),
+            day = t("settings.range_day"),
+            week = t("settings.range_week"),
+            all = t("settings.range_all"),
+            clear_hint = t("settings.clear_hint"),
+            clear_button = t("settings.clear_button"),
         );
-        page("Configurações", &body)
+        page(t("settings.title"), &body)
+    }
+
+    fn engine_options(&self, selected: &str) -> String {
+        let mut options = String::new();
+        for e in &self.engines {
+            let sel = if e.keyword == selected { "selected" } else { "" };
+            options.push_str(&format!(
+                r#"<option value="{}" {sel}>{}</option>"#,
+                escape(&e.keyword),
+                escape(&e.name)
+            ));
+        }
+        options
     }
 
     fn downloads_page(&self) -> String {
@@ -411,27 +527,29 @@ impl AraraProtocol {
         for i in &items {
             let size = match (i.received, i.total) {
                 (r, Some(t)) if i.state == State::InProgress => {
-                    format!("{} de {}", human_size(r), human_size(t))
+                    tf("downloads.of", &[&human_size(r), &human_size(t)])
                 },
                 (r, _) => human_size(r),
             };
             let (status, actions) = match &i.state {
                 State::InProgress => (
-                    format!("Baixando · {size}"),
+                    tf("downloads.downloading", &[&size]),
                     format!(
-                        r#"<a class="button" href="arara://downloads/cancel?id={}&t={token}">Cancelar</a>"#,
-                        i.id
+                        r#"<a class="button" href="arara://downloads/cancel?id={}&t={token}">{}</a>"#,
+                        i.id,
+                        t("downloads.cancel")
                     ),
                 ),
                 State::Done => (
                     size,
                     format!(
-                        r#"<a class="button" href="arara://downloads/reveal?id={}&t={token}">Mostrar na pasta</a>"#,
-                        i.id
+                        r#"<a class="button" href="arara://downloads/reveal?id={}&t={token}">{}</a>"#,
+                        i.id,
+                        t("downloads.reveal")
                     ),
                 ),
-                State::Failed(e) => (format!("Falhou: {}", escape(e)), String::new()),
-                State::Cancelled => ("Cancelado".to_owned(), String::new()),
+                State::Failed(e) => (tf("downloads.failed", &[&escape(e)]), String::new()),
+                State::Cancelled => (t("downloads.cancelled").to_owned(), String::new()),
             };
             let bar = match (i.state == State::InProgress, i.total) {
                 (true, Some(t)) if t > 0 => format!(
@@ -442,7 +560,7 @@ impl AraraProtocol {
                 _ => String::new(),
             };
             let source = if i.url.starts_with("data:") {
-                "gerado pela página".to_owned()
+                t("downloads.generated").to_owned()
             } else {
                 escape(&i.url)
             };
@@ -459,43 +577,53 @@ impl AraraProtocol {
             ""
         };
         let content = if items.is_empty() {
-            r#"<p class="hint">Nenhum download nesta sessão.</p>"#.to_owned()
+            format!(r#"<p class="hint">{}</p>"#, t("downloads.empty"))
         } else {
             format!(r#"<ul class="downloads">{rows}</ul>"#)
         };
         let body = format!(
-            r#"{refresh}<main><h1>Downloads</h1>
-<p class="hint">Salvos em <code>{}</code>.</p>{content}
-<p><a class="button" href="arara://downloads/folder?t={token}">Abrir pasta</a>
-<a class="button" href="arara://downloads/clear?t={token}">Limpar lista</a></p></main>"#,
-            escape(&self.downloads.dir().to_string_lossy()),
+            r#"{refresh}<main><h1>{}</h1>
+<p class="hint">{}</p>{content}
+<p><a class="button" href="arara://downloads/folder?t={token}">{}</a>
+<a class="button" href="arara://downloads/clear?t={token}">{}</a></p></main>"#,
+            t("downloads.title"),
+            tf(
+                "downloads.saved_in",
+                &[&format!(
+                    "<code>{}</code>",
+                    escape(&self.downloads.dir().to_string_lossy())
+                )]
+            ),
+            t("downloads.open_folder"),
+            t("downloads.clear"),
         );
-        page("Downloads", &body)
+        page(t("downloads.title"), &body)
     }
 
     fn devtools_page(&self) -> String {
         let d = &self.devtools;
         let content = match (d.enabled, d.port()) {
-            (false, _) => r#"<p>As ferramentas de desenvolvedor estão desligadas.</p>
-<p class="hint">Ative em <a href="arara://settings/">Configurações › Desenvolvedor</a> e reinicie o Arara,
-ou inicie com <code>--devtools</code>.</p>"#
-                .to_owned(),
-            (true, None) => r#"<p>O servidor está iniciando…</p>"#.to_owned(),
+            (false, _) => t("devtools.off").to_owned(),
+            (true, None) => format!("<p>{}</p>", t("devtools.starting")),
             (true, Some(port)) => format!(
-                r#"<p>Servidor ativo em <code>127.0.0.1:{port}</code>.</p>
-<p>1. Abra o Firefox e vá em <code>about:debugging</code>.</p>
-<p>2. Em <b>Configurar</b>, adicione <code>localhost:{port}</code> e clique em <b>Conectar</b>.</p>
-<p>3. Escolha a aba que quer inspecionar.</p>
+                r#"<p>{}</p>
+<p>{}</p>
+<p>{}</p>
+<p>{}</p>
 <p class="hint">{}</p>"#,
+                tf("devtools.active", &[&format!("<code>127.0.0.1:{port}</code>")]),
+                t("devtools.step1"),
+                tf("devtools.step2", &[&port.to_string()]),
+                t("devtools.step3"),
                 if d.armed() {
-                    "Conexões liberadas por 2 minutos a partir de agora."
+                    t("devtools.armed")
                 } else {
-                    "Conexões bloqueadas: pressione F12 (ou Cmd/Ctrl+Alt+I) para liberá-las por 2 minutos."
+                    t("devtools.disarmed")
                 }
             ),
         };
-        let body = format!(r#"<main><h1>Ferramentas de desenvolvedor</h1>{content}</main>"#);
-        page("Ferramentas de desenvolvedor", &body)
+        let body = format!(r#"<main><h1>{}</h1>{content}</main>"#, t("devtools.title"));
+        page(t("devtools.title"), &body)
     }
 
     fn crashes_page(&self) -> String {
@@ -503,17 +631,19 @@ ou inicie com <code>--devtools</code>.</p>"#
         let mut items = String::new();
         for r in &reports {
             let kind = match (r.kind, r.during_shutdown) {
-                (_, true) => "Ao fechar",
-                (arara_core::CrashKind::Browser, false) => "Navegador",
-                (arara_core::CrashKind::Content, false) => "Página",
+                (_, true) => t("crashes.on_exit"),
+                (arara_core::CrashKind::Browser, false) => t("crashes.browser"),
+                (arara_core::CrashKind::Content, false) => t("crashes.content"),
             };
             items.push_str(&format!(
                 r#"<details class="crash"><summary><b>{}</b> · {kind} · {}</summary>
-<dl><dt>Página</dt><dd>{}</dd><dt>Versão</dt><dd>{} ({}/{})</dd></dl>
+<dl><dt>{}</dt><dd>{}</dd><dt>{}</dt><dd>{} ({}/{})</dd></dl>
 <pre>{}</pre></details>"#,
                 format_time(r.time),
                 escape(r.reason.lines().next().unwrap_or("")),
+                t("crashes.page"),
                 escape(r.page.as_deref().unwrap_or("—")),
+                t("crashes.version"),
                 escape(&r.version),
                 escape(&r.os),
                 escape(&r.arch),
@@ -525,33 +655,31 @@ ou inicie com <code>--devtools</code>.</p>"#
             ));
         }
         let content = if reports.is_empty() {
-            r#"<p class="hint">Nenhum travamento registrado.</p>"#.to_owned()
+            format!(r#"<p class="hint">{}</p>"#, t("crashes.none"))
         } else {
             format!(
                 r#"{items}<form action="arara://crashes/clear"><input type="hidden" name="t" value="{}">
-<button type="submit">Apagar relatórios</button></form>"#,
-                escape(&self.token)
+<button type="submit">{}</button></form>"#,
+                escape(&self.token),
+                t("crashes.delete")
             )
         };
         use crate::crash_upload::UploadStatus;
         let sent = self.crashes.as_ref().map_or(0, |s| s.sent_count());
         let status = self.crash_upload.lock().map(|s| s.clone()).unwrap_or_default();
         let upload = match status {
-            UploadStatus::NoConsent => "Ficam só neste computador. Para enviá-los e ajudar a corrigir o Arara, \
-                ative em <a href=\"arara://settings/\">Configurações › Privacidade</a>."
-                .to_owned(),
-            UploadStatus::NoServer => {
-                "Envio autorizado, mas o servidor de relatórios ainda não está disponível: ficam neste computador.".to_owned()
-            },
-            UploadStatus::Sending => "Enviando…".to_owned(),
-            UploadStatus::Done(_) => format!("Envio autorizado. {sent} relatório(s) enviado(s)."),
-            UploadStatus::Failed(e) => format!("Envio autorizado, mas falhou ({}); tentaremos de novo na próxima abertura.", escape(&e)),
+            UploadStatus::NoConsent => t("crashes.no_consent").to_owned(),
+            UploadStatus::NoServer => t("crashes.no_server").to_owned(),
+            UploadStatus::Sending => t("crashes.sending").to_owned(),
+            UploadStatus::Done(_) => tf("crashes.sent", &[&sent.to_string()]),
+            UploadStatus::Failed(e) => tf("crashes.failed", &[&escape(&e)]),
         };
         let body = format!(
-            r#"<main><h1>Relatórios de travamento</h1>
-<p class="hint">{upload}</p>{content}</main>"#
+            r#"<main><h1>{}</h1>
+<p class="hint">{upload}</p>{content}</main>"#,
+            t("crashes.title")
         );
-        page("Relatórios de travamento", &body)
+        page(t("crashes.title"), &body)
     }
 
     fn blocked_page(&self, url: &Url) -> String {
@@ -563,31 +691,37 @@ ou inicie com <code>--devtools</code>.</p>"#
             .unwrap_or_default();
         let category = query(url, "cat").as_deref().and_then(Category::from_id);
         let rule = query(url, "rule").unwrap_or_default();
-        let label = category.map_or("Bloqueado", Category::label);
+        let label = category.map_or(t("blocked.generic"), |c| t(&format!("blocked.cat.{}", c.id())));
         // Apostas e adulto não têm atalho de liberação: ficam na proteção
         // escolhida nas configurações (como no app AraraShield).
         let allow = match category {
             Some(c) if !matches!(c, Category::Gambling | Category::Adult) => format!(
                 r#"<form action="arara://settings/allow"><input type="hidden" name="t" value="{}">
 <input type="hidden" name="host" value="{}"><input type="hidden" name="url" value="{}">
-<button type="submit">Permitir este site</button></form>"#,
+<button type="submit">{}</button></form>"#,
                 escape(&self.token),
                 escape(&host),
-                escape(&target)
+                escape(&target),
+                t("blocked.allow")
             ),
             _ => String::new(),
         };
         let body = format!(
-            r#"<main class="blocked"><h1>Site bloqueado pelo AraraShield</h1>
+            r#"<main class="blocked"><h1>{}</h1>
 <p class="host">{}</p>
-<dl><dt>Categoria</dt><dd>{}</dd><dt>Regra</dt><dd>{}</dd></dl>
-<p class="hint">Você pode mudar as categorias e as listas em <a href="arara://settings/">Configurações</a>.</p>
-<p><a href="arara://newtab/">Ir para a página inicial</a></p>{allow}</main>"#,
+<dl><dt>{}</dt><dd>{}</dd><dt>{}</dt><dd>{}</dd></dl>
+<p class="hint">{}</p>
+<p><a href="arara://newtab/">{}</a></p>{allow}</main>"#,
+            t("blocked.title"),
             escape(&host),
+            t("blocked.category"),
             escape(label),
+            t("blocked.rule"),
             escape(&rule),
+            t("blocked.hint"),
+            t("blocked.home"),
         );
-        page("Site bloqueado", &body)
+        page(t("blocked.tab"), &body)
     }
 
     fn suggest_json(&self, q: &str) -> String {
@@ -642,9 +776,9 @@ ou inicie com <code>--devtools</code>.</p>"#
         let body = format!(
             r#"<main>
 <div class="logo"><span>a</span><span>r</span><span>ara</span></div>
-<form class="search" id="f"><input id="q" autofocus placeholder="Pesquise ou digite um endereço" autocomplete="off"></form>
+<form class="search" id="f"><input id="q" autofocus placeholder="{placeholder}" autocomplete="off"></form>
 <div class="grid">{grid}</div>
-<p class="stats">{blocked} rastreadores e anúncios bloqueados nesta sessão</p>
+<p class="stats">{stats}</p>
 </main>
 <script>
 document.getElementById("f").addEventListener("submit", async (e) => {{
@@ -654,43 +788,30 @@ document.getElementById("f").addEventListener("submit", async (e) => {{
   const target = await r.text();
   if (target) location.href = target;
 }});
-</script>"#
+</script>"#,
+            placeholder = t("toolbar.url"),
+            stats = tf("newtab.blocked", &[&blocked.to_string()]),
         );
-        page("Nova aba", &body)
+        page(t("newtab.title"), &body)
     }
 
     fn bookmarks_page(&self) -> String {
-        let items = self
+        let rows = self
             .store
             .as_ref()
-            .and_then(|s| s.lock().ok().and_then(|s| s.bookmarks_in(None).ok()))
+            .and_then(|s| s.lock().ok().map(|s| bookmark_rows(&s, None, 0)))
             .unwrap_or_default();
-        let mut rows = String::new();
-        for b in items {
-            match &b.url {
-                Some(url) => rows.push_str(&format!(
-                    r#"<tr><td><a href="{}">{}</a><div class="u">{}</div></td></tr>"#,
-                    escape(url.as_str()),
-                    escape(if b.title.is_empty() {
-                        url.as_str()
-                    } else {
-                        &b.title
-                    }),
-                    escape(url.as_str())
-                )),
-                None => rows.push_str(&format!(
-                    "<tr><td><strong>{}</strong></td></tr>",
-                    escape(&b.title)
-                )),
-            }
-        }
         let table = if rows.is_empty() {
-            r#"<p class="empty">Nenhum favorito ainda. Use a estrela na barra de endereço (⌘D).</p>"#
-                .to_owned()
+            format!(r#"<p class="empty">{}</p>"#, t("bookmarks.empty"))
         } else {
             format!("<table>{rows}</table>")
         };
-        page("Favoritos", &format!("<main><h1>Favoritos</h1>{table}</main>"))
+        let body = format!(
+            r#"<main><h1>{}</h1>{table}<p><a class="button" href="arara://import/">{}</a></p></main>"#,
+            t("bookmarks.title"),
+            t("bookmarks.import")
+        );
+        page(t("bookmarks.title"), &body)
     }
 
     fn history_page(&self, q: Option<&str>) -> String {
@@ -715,17 +836,19 @@ document.getElementById("f").addEventListener("submit", async (e) => {{
             ));
         }
         let table = if rows.is_empty() {
-            r#"<p class="empty">Nenhuma página no histórico.</p>"#.to_owned()
+            format!(r#"<p class="empty">{}</p>"#, t("history.empty"))
         } else {
             format!("<table>{rows}</table>")
         };
         let body = format!(
-            r#"<main><h1>Histórico</h1>
-<form class="toolbar" action="arara://history/"><input name="q" placeholder="Pesquisar no histórico" value="{}"></form>
+            r#"<main><h1>{}</h1>
+<form class="toolbar" action="arara://history/"><input name="q" placeholder="{}" value="{}"></form>
 {table}</main>"#,
+            t("history.title"),
+            t("history.search"),
             escape(q.unwrap_or(""))
         );
-        page("Histórico", &body)
+        page(t("history.title"), &body)
     }
 }
 
@@ -893,8 +1016,9 @@ impl Reply {
     /// Página que redireciona (o fetch do Servo não segue `Location` de esquemas próprios).
     fn redirect_page(to: &str) -> Self {
         Reply::html(format!(
-            r#"<!DOCTYPE html><meta http-equiv="refresh" content="0;url={0}"><a href="{0}">Continuar</a>"#,
-            escape(to)
+            r#"<!DOCTYPE html><meta http-equiv="refresh" content="0;url={0}"><a href="{0}">{1}</a>"#,
+            escape(to),
+            t("common.continue")
         ))
     }
     fn not_found() -> Self {
@@ -948,11 +1072,68 @@ pub fn escape(s: &str) -> String {
     out
 }
 
-fn page(title: &str, body: &str) -> String {
+pub fn page(title: &str, body: &str) -> String {
     format!(
-        r#"<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>{}</title><style>{PAGE_CSS}</style></head><body>{body}</body></html>"#,
+        r#"<!DOCTYPE html><html lang="{}"><head><meta charset="utf-8"><title>{}</title><style>{PAGE_CSS}</style></head><body>{body}</body></html>"#,
+        crate::i18n::current().html(),
         escape(title)
     )
+}
+
+/// Troca `{{t:chave}}` (texto escapado para HTML) e `{{j:chave}}` (texto
+/// como literal JSON, para scripts) pelos textos do idioma atual.
+pub fn localize(template: &str) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let marker = &after[..end];
+        match marker.split_once(':') {
+            Some(("t", key)) => out.push_str(&escape(t(key))),
+            Some(("j", key)) => out.push_str(&serde_json::to_string(t(key)).unwrap_or_default()),
+            // Outros marcadores (`{{TOKEN}}`) ficam para quem chamou.
+            _ => {
+                out.push_str("{{");
+                out.push_str(marker);
+                out.push_str("}}");
+            },
+        }
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Linhas da tabela de favoritos, com as pastas abertas e recuadas.
+fn bookmark_rows(store: &Store, parent: Option<i64>, depth: usize) -> String {
+    let mut rows = String::new();
+    if depth > 16 {
+        return rows;
+    }
+    let indent = depth * 20;
+    for b in store.bookmarks_in(parent).unwrap_or_default() {
+        match &b.url {
+            Some(url) => rows.push_str(&format!(
+                r#"<tr><td style="padding-left:{indent}px"><a href="{}">{}</a><div class="u">{}</div></td></tr>"#,
+                escape(url.as_str()),
+                escape(if b.title.is_empty() { url.as_str() } else { &b.title }),
+                escape(url.as_str())
+            )),
+            None => {
+                rows.push_str(&format!(
+                    r#"<tr><td style="padding-left:{indent}px"><strong>📁 {}</strong></td></tr>"#,
+                    escape(&b.title)
+                ));
+                rows.push_str(&bookmark_rows(store, Some(b.id), depth + 1));
+            },
+        }
+    }
+    rows
 }
 
 impl AraraProtocol {
@@ -960,21 +1141,19 @@ impl AraraProtocol {
         use crate::updates::UpdateStatus;
         let status = self.updates.lock().map(|s| s.clone()).unwrap_or_default();
         let update = match status {
-            UpdateStatus::Disabled => {
-                "Verificação desligada (sem servidor de lançamentos configurado)".to_owned()
+            UpdateStatus::Disabled => t("about.update_disabled").to_owned(),
+            UpdateStatus::Checking => t("about.update_checking").to_owned(),
+            UpdateStatus::UpToDate => t("about.update_current").to_owned(),
+            UpdateStatus::Failed(e) => tf("about.update_failed", &[&escape(&e)]),
+            UpdateStatus::Ready(u) if crate::updates::installs_on_exit(&u) => {
+                tf("about.update_on_exit", &[&escape(&u.version)])
             },
-            UpdateStatus::Checking => "Verificando…".to_owned(),
-            UpdateStatus::UpToDate => "O Arara está atualizado".to_owned(),
-            UpdateStatus::Failed(e) => format!("Falha na verificação: {}", escape(&e)),
-            UpdateStatus::Ready(u) if crate::updates::installs_on_exit(&u) => format!(
-                "Versão {} pronta (assinatura e SHA-256 verificados). Ela será instalada quando você fechar o Arara.",
-                escape(&u.version)
-            ),
             UpdateStatus::Ready(u) => format!(
-                r#"Versão {} pronta (assinatura e SHA-256 verificados). <form action="arara://about/install">
-<input type="hidden" name="t" value="{}"><button type="submit">Instalar</button></form>"#,
-                escape(&u.version),
-                escape(&self.token)
+                r#"{} <form action="arara://about/install">
+<input type="hidden" name="t" value="{}"><button type="submit">{}</button></form>"#,
+                tf("about.update_ready", &[&escape(&u.version)]),
+                escape(&self.token),
+                t("about.install")
             ),
         };
         about_page(&update)
@@ -983,19 +1162,31 @@ impl AraraProtocol {
 
 fn about_page(update: &str) -> String {
     let body = format!(
-        r#"<main><h1>Sobre o Arara</h1><dl>
-<dt>Versão</dt><dd>{}</dd>
-<dt>Motor</dt><dd>Servo 0.8 (Stylo, WebRender, SpiderMonkey)</dd>
-<dt>Plataforma</dt><dd>{} / {}</dd>
-<dt>Licença</dt><dd>MPL-2.0</dd>
-<dt>Atualizações</dt><dd>{update}</dd>
-<dt>Diagnóstico</dt><dd><a href="arara://crashes/">Relatórios de travamento</a></dd>
+        r#"<main><h1>{}</h1><dl>
+<dt>{}</dt><dd>{}</dd>
+<dt>{}</dt><dd>Servo 0.8 (Stylo, WebRender, SpiderMonkey)</dd>
+<dt>{}</dt><dd>{} / {}</dd>
+<dt>{}</dt><dd>MPL-2.0 · <a href="arara://about/licencas">{}</a></dd>
+<dt>{}</dt><dd><a href="arara://about/privacidade">{}</a></dd>
+<dt>{}</dt><dd>{update}</dd>
+<dt>{}</dt><dd><a href="arara://crashes/">{}</a></dd>
 </dl></main>"#,
+        t("about.title"),
+        t("about.version"),
         env!("CARGO_PKG_VERSION"),
+        t("about.engine"),
+        t("about.platform"),
         std::env::consts::OS,
-        std::env::consts::ARCH
+        std::env::consts::ARCH,
+        t("about.license"),
+        t("about.licenses_link"),
+        t("about.privacy"),
+        t("about.privacy_link"),
+        t("about.updates"),
+        t("about.diagnostics"),
+        t("about.crashes_link"),
     );
-    page("Sobre o Arara", &body)
+    page(t("about.title"), &body)
 }
 
 /// Data/hora local simplificada (UTC) para a tabela de histórico.

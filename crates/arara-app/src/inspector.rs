@@ -19,6 +19,7 @@
 //! O depurador completo (passo a passo, estilos editáveis) continua pelo
 //! protocolo remoto (`arara://devtools`).
 
+use crate::i18n::{t, tf};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
@@ -186,6 +187,23 @@ impl Inspector {
         );
     }
 
+    /// Mensagens de erro do console da aba (relatório "Site não funciona").
+    pub fn errors(&self, id: WebViewId) -> Vec<String> {
+        let Ok(d) = self.data.lock() else {
+            return Vec::new();
+        };
+        d.logs
+            .get(&id)
+            .map(|log| {
+                log.console
+                    .iter()
+                    .filter(|e| e.level == level_name(ConsoleLogLevel::Error))
+                    .map(|e| e.message.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn request(&self, id: WebViewId, url: &str, kind: &str, blocked: bool, main_frame: bool) {
         let Ok(mut d) = self.data.lock() else { return };
         let log = d.log(id);
@@ -259,16 +277,20 @@ impl Inspector {
             return String::new();
         };
         let Some(target) = d.target else {
-            return r#"<main><h1>Inspetor</h1><p>Abra uma página e pressione F12 (ou Cmd/Ctrl+Alt+I) para inspecioná-la.</p></main>"#.to_owned();
+            return format!(
+                "<main><h1>{}</h1><p>{}</p></main>",
+                t("inspect.title"),
+                t("inspect.no_target")
+            );
         };
         let empty = Log::default();
         let log = d.logs.get(&target).unwrap_or(&empty);
         let dom = match &d.dom {
             Some(json) => render_dom(json, style_link, d.selected),
-            None => "<p class=hint>Lendo a página…</p>".to_owned(),
+            None => format!("<p class=hint>{}</p>", t("common.reading_page")),
         };
         let console: String = if log.console.is_empty() {
-            "<p class=hint>Nenhuma mensagem.</p>".to_owned()
+            format!("<p class=hint>{}</p>", t("inspect.no_messages"))
         } else {
             log.console
                 .iter()
@@ -283,7 +305,11 @@ impl Inspector {
         };
         let style = match (d.selected, &d.style) {
             (None, _) => String::new(),
-            (Some(_), None) => r#"<details open id=estilos><summary>Estilos computados</summary><p class=hint>Lendo o estilo…</p></details>"#.to_owned(),
+            (Some(_), None) => format!(
+                "<details open id=estilos><summary>{}</summary><p class=hint>{}</p></details>",
+                t("inspect.computed"),
+                t("common.reading_style")
+            ),
             (Some(_), Some(json)) => render_style(json),
         };
         let blocked = log.requests.iter().filter(|r| r.blocked).count();
@@ -295,21 +321,32 @@ impl Inspector {
                     r#"<tr class="{}"><td>{}</td><td>{}</td><td>{}</td></tr>"#,
                     if r.blocked { "blk" } else { "" },
                     escape(&r.kind),
-                    if r.blocked { "bloqueada" } else { "ok" },
+                    if r.blocked { t("inspect.blocked") } else { "ok" },
                     escape(&r.url)
                 )
             })
             .collect();
         format!(
-            r#"<main class="inspect"><h1>Inspetor</h1><p class=hint>{url} · <a href="{refresh}">Atualizar</a> · <a href="arara://devtools/">Depuração remota (Firefox)</a></p>
-<details open><summary>Elementos</summary><p class=hint>Clique na tag de um elemento para ver o estilo computado.</p><div class=dom>{dom}</div></details>
+            r#"<main class="inspect"><h1>{title}</h1><p class=hint>{url} · <a href="{refresh}">{refresh_l}</a> · <a href="arara://devtools/">{remote}</a></p>
+<details open><summary>{elements}</summary><p class=hint>{elements_hint}</p><div class=dom>{dom}</div></details>
 {style}
 <details open><summary>Console ({nc})</summary><div class=console>{console}</div></details>
-<details open><summary>Rede ({nr}, {blocked} bloqueadas)</summary><table class=net><tr><th>Tipo</th><th>Estado</th><th>Endereço</th></tr>{requests}</table></details></main>"#,
+<details open><summary>{network}</summary><table class=net><tr><th>{type_l}</th><th>{state_l}</th><th>{address_l}</th></tr>{requests}</table></details></main>"#,
+            title = t("inspect.title"),
+            refresh_l = t("inspect.refresh"),
+            remote = t("inspect.remote"),
+            elements = t("inspect.elements"),
+            elements_hint = t("inspect.elements_hint"),
+            network = tf(
+                "inspect.network",
+                &[&log.requests.len().to_string(), &blocked.to_string()]
+            ),
+            type_l = t("inspect.type"),
+            state_l = t("inspect.state"),
+            address_l = t("inspect.address"),
             url = escape(&d.target_url),
             refresh = escape(refresh_link),
             nc = log.console.len(),
-            nr = log.requests.len(),
         )
     }
 }
@@ -324,9 +361,12 @@ fn escape(s: &str) -> String {
 /// Estilo computado (JSON de `style_js`): caixa e tabela de propriedades.
 pub fn render_style(json: &str) -> String {
     use serde_json::Value;
-    let head = r#"<details open id=estilos><summary>Estilos computados</summary>"#;
+    let head = format!(
+        "<details open id=estilos><summary>{}</summary>",
+        t("inspect.computed")
+    );
     let Some(v) = serde_json::from_str::<Value>(json).ok().filter(Value::is_object) else {
-        return format!("{head}<p class=hint>O elemento não existe mais; atualize a árvore.</p></details>");
+        return format!("{head}<p class=hint>{}</p></details>", t("inspect.gone"));
     };
     let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("");
     let mut name = format!("&lt;{}&gt;", escape(text("t")));
@@ -372,8 +412,14 @@ pub fn render_style(json: &str) -> String {
     let count = v.get("p").and_then(Value::as_array).map_or(0, Vec::len);
     format!(
         r#"{head}<p class=sel>{name}</p>
-<table class=box><tr><th>Margem</th><td>{m}</td></tr><tr><th>Borda</th><td>{b}</td></tr><tr><th>Preenchimento</th><td>{p}</td></tr><tr><th>Caixa</th><td>{w}×{h}</td></tr></table>
-<table class=css><tr><th>Propriedade ({count})</th><th>Valor</th></tr>{rows}</table></details>"#,
+<table class=box><tr><th>{margin}</th><td>{m}</td></tr><tr><th>{border}</th><td>{b}</td></tr><tr><th>{padding}</th><td>{p}</td></tr><tr><th>{boxl}</th><td>{w}×{h}</td></tr></table>
+<table class=css><tr><th>{property} ({count})</th><th>{value}</th></tr>{rows}</table></details>"#,
+        margin = t("inspect.margin"),
+        border = t("inspect.border"),
+        padding = t("inspect.padding"),
+        boxl = t("inspect.box"),
+        property = t("inspect.property"),
+        value = t("inspect.value"),
         m = four("m"),
         b = four("b"),
         p = four("p"),
@@ -386,7 +432,7 @@ pub fn render_style(json: &str) -> String {
 /// `style_link` não vazio, cada tag vira link para selecionar o elemento.
 pub fn render_dom(json: &str, style_link: &str, selected: Option<u32>) -> String {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
-        return "<p class=hint>Não foi possível ler a página.</p>".to_owned();
+        return format!("<p class=hint>{}</p>", t("inspect.unreadable"));
     };
     let mut out = String::new();
     let ctx = Ctx { style_link, selected };
@@ -501,7 +547,7 @@ mod tests {
         assert!(html.contains("&lt;!-- nota --&gt;"));
         assert!(html.contains("mais 2 nó(s)"));
         assert!(!html.contains("<b>"));
-        assert!(render_dom("não é json", "", None).contains("Não foi possível"));
+        assert!(render_dom("não é json", "", None).contains(crate::i18n::t("inspect.unreadable")));
         // Layout calculado: elementos escondidos ou sem tamanho são destacados.
         let html = render_dom(r#"{"t":"div","a":[],"c":[],"s":["none",0,0,0]}"#, "", None);
         assert!(html.contains(r#"<span class="ly off">none 0×0</span>"#), "{html}");

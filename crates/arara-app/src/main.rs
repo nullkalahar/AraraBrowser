@@ -1,16 +1,23 @@
 //! Arara Browser — ponto de entrada.
 //!
 //! Uso: `arara [--private] [--no-restore] [--single-process] [--profile NOME] [URL...]`
+//!
+//! Outras opções: `--first-run` (mostra `arara://welcome` mesmo com
+//! automação), `--import ARQUIVO` (importa favoritos ao abrir; testes e
+//! administradores), `--devtools`, `--webdriver [PORTA]`, `--script`,
+//! `--screenshot`, `--download-dir`.
 
 mod automation;
 mod browser;
 mod crash_upload;
 mod delegate;
 mod devtools;
+mod i18n;
 mod inspector;
 mod keys;
 mod popup;
 mod protocol;
+mod report;
 mod ui;
 mod updates;
 mod webdriver;
@@ -56,7 +63,19 @@ struct Args {
     download_dir: Option<PathBuf>,
     /// Servidor WebDriver nesta porta (só 127.0.0.1).
     webdriver: Option<u16>,
+    /// Mostra a página de primeira execução mesmo já tendo mostrado (testes).
+    first_run: bool,
+    /// Importa favoritos deste arquivo ao abrir.
+    import: Option<PathBuf>,
     urls: Vec<String>,
+}
+
+impl Args {
+    /// Execução controlada por teste/automação: sem página de boas-vindas
+    /// automática e sem instância única.
+    fn automated(&self) -> bool {
+        self.script.is_some() || self.screenshot.is_some() || self.webdriver.is_some()
+    }
 }
 
 fn parse_args(raw: impl Iterator<Item = String>) -> Args {
@@ -74,6 +93,8 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Args {
                 args.webdriver = Some(port.unwrap_or(webdriver::DEFAULT_PORT));
             },
             "--download-dir" => args.download_dir = raw.next().map(PathBuf::from),
+            "--first-run" => args.first_run = true,
+            "--import" => args.import = raw.next().map(PathBuf::from),
             "--no-restore" => args.no_restore = true,
             "--single-process" => args.single_process = true,
             "--profile" => args.profile = raw.next(),
@@ -122,6 +143,8 @@ enum Wake {
     Engine,
     /// Próximo passo de um roteiro de automação.
     Script(automation::Step),
+    /// URLs mandadas pelo sistema (outra instância ou evento Apple).
+    OpenUrls(Vec<String>),
 }
 
 #[derive(Clone)]
@@ -183,8 +206,40 @@ impl App {
 
         // Configurações.
         let settings_path = (!args.private).then(|| profile.settings_file());
-        let settings = settings_path.as_deref().map(Settings::load).unwrap_or_default();
+        let mut settings = settings_path.as_deref().map(Settings::load).unwrap_or_default();
         updates::set_install_on_exit(settings.auto_install_updates);
+        i18n::set(i18n::Lang::detect(settings.language.as_deref()));
+
+        // Primeira execução: `arara://welcome` uma vez por perfil.
+        let welcome = !args.private && (args.first_run || (!settings.welcome_shown && !args.automated()));
+        if welcome {
+            settings.welcome_shown = true;
+            if let Some(path) = &settings_path
+                && let Err(e) = settings.save(path)
+            {
+                tracing::error!("não foi possível salvar as configurações: {e}");
+            }
+        }
+        if let Some(file) = &args.import {
+            import_file(&store, file);
+        }
+
+        // Instância única: a primeira janela do perfil recebe as URLs abertas depois.
+        if !args.private && !args.automated() && !arara_platform::instance::running(&profile.dir) {
+            let proxy = Mutex::new(proxy.clone());
+            match arara_platform::instance::listen(&profile.dir, move |urls| {
+                if let Ok(p) = proxy.lock() {
+                    let _ = p.send_event(Wake::OpenUrls(urls));
+                }
+            }) {
+                Ok(listener) => {
+                    if let Ok(mut slot) = INSTANCE.lock() {
+                        *slot = Some(listener);
+                    }
+                },
+                Err(e) => tracing::warn!("instância única indisponível: {e}"),
+            }
+        }
 
         // Proteção.
         let lists_dir = profile.dir.join("filter-lists");
@@ -218,6 +273,7 @@ impl App {
         };
         let settings = Arc::new(Mutex::new(settings));
         let blocked_total = Arc::new(AtomicU64::new(0));
+        let report = report::Shared::default();
 
         // Listas completas: carregadas e atualizadas em segundo plano.
         let (bg_tx, bg_rx) = mpsc::channel();
@@ -279,6 +335,7 @@ impl App {
                     downloads.clone(),
                     crash_upload_status.clone(),
                     inspector.clone(),
+                    report.clone(),
                 ),
             )
             .map_err(|e| format!("{e:?}"))?;
@@ -323,11 +380,14 @@ impl App {
             .webdriver
             .map(|port| webdriver::start(port, Box::new(Waker(proxy.clone())), webdriver_prefs));
 
-        let initial_urls = args
+        let mut initial_urls: Vec<url::Url> = args
             .urls
             .iter()
             .filter_map(|u| arara_net::classify(u, &engines).map(|r| r.url().clone()))
             .collect();
+        if welcome && let Ok(page) = url::Url::parse("arara://welcome/") {
+            initial_urls.push(page);
+        }
         if let Some(_path) = &args.screenshot {
             let delay = std::time::Duration::from_secs(args.screenshot_delay.max(1));
             let proxy = proxy.clone();
@@ -388,6 +448,7 @@ impl App {
             downloads,
             downloads_changed,
             inspector,
+            report,
         };
         Ok(Browser::new(
             window, servo, window_ctx, config, shared, ui_rx, bg_rx,
@@ -397,9 +458,11 @@ impl App {
 
 impl ApplicationHandler<Wake> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if !matches!(self, App::Starting { .. }) {
+        let App::Starting { proxy, .. } = self else {
             return;
-        }
+        };
+        // O AppKit terminou de abrir: garante que o tratador de URLs é o nosso.
+        register_open_url(proxy.clone());
         match self.start(event_loop) {
             Ok(browser) => *self = App::Running(Box::new(browser)),
             Err(e) => {
@@ -411,9 +474,16 @@ impl ApplicationHandler<Wake> for App {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Wake) {
+        // URLs que chegam antes da janela existir abrem junto com ela.
+        if let (App::Starting { args, .. }, Wake::OpenUrls(urls)) = (&mut *self, &event) {
+            args.urls.extend(urls.iter().cloned());
+            return;
+        }
         if let App::Running(browser) = self {
-            if let Wake::Script(step) = event {
-                browser.run_step(step);
+            match event {
+                Wake::Script(step) => browser.run_step(step),
+                Wake::OpenUrls(urls) => browser.open_urls(urls),
+                Wake::Engine => {},
             }
             browser.servo().spin_event_loop();
             browser.process_pending();
@@ -455,6 +525,9 @@ impl App {
             browser.save_session(true);
         }
         arara_core::crash::mark_shutdown();
+        if let Ok(mut slot) = INSTANCE.lock() {
+            slot.take();
+        }
         *self = App::Done;
         event_loop.exit();
     }
@@ -476,6 +549,47 @@ fn watch_parent() {
                     }
                 }
             });
+    }
+}
+
+/// Escuta da instância única; solta (e apaga `instance.json`) ao fechar.
+static INSTANCE: Mutex<Option<arara_platform::instance::Listener>> = Mutex::new(None);
+
+/// No macOS, links abertos pelo sistema chegam por evento Apple.
+fn register_open_url(proxy: EventLoopProxy<Wake>) {
+    let proxy = Mutex::new(proxy);
+    arara_platform::on_open_url(move |url| {
+        if let Ok(p) = proxy.lock() {
+            let _ = p.send_event(Wake::OpenUrls(vec![url]));
+        }
+    });
+}
+
+/// `--import ARQUIVO`: importa favoritos de um arquivo exportado.
+fn import_file(store: &Store, file: &std::path::Path) {
+    let Some(source) = arara_storage::import::Source::from_file(file) else {
+        eprintln!("Arara: arquivo de favoritos não reconhecido: {}", file.display());
+        return;
+    };
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match arara_storage::import::read(&source)
+        .map_err(|e| e.to_string())
+        .and_then(|data| {
+            store
+                .import(&i18n::tf("import.folder", &[&name]), &data)
+                .map_err(|e| e.to_string())
+        }) {
+        Ok(stats) => println!(
+            "Arara: importados {} favorito(s), {} pasta(s), {} página(s) do histórico de {}",
+            stats.bookmarks,
+            stats.folders,
+            stats.history,
+            file.display()
+        ),
+        Err(e) => eprintln!("Arara: falha ao importar {}: {e}", file.display()),
     }
 }
 
@@ -535,10 +649,20 @@ fn main() {
     if args.screenshot_delay == 0 {
         args.screenshot_delay = 6;
     }
+    // Já há uma janela deste perfil: ela abre as URLs e este processo sai.
+    if !args.private && !args.automated() && !args.urls.is_empty() {
+        let dir = profiles_root().join(args.profile.as_deref().unwrap_or("Default"));
+        match arara_platform::instance::forward(&dir, &args.urls) {
+            Ok(true) => return,
+            Ok(false) => {},
+            Err(e) => tracing::warn!("não foi possível falar com a janela aberta: {e}"),
+        }
+    }
     let event_loop = EventLoop::<Wake>::with_user_event()
         .build()
         .expect("falha ao criar o loop de eventos");
     let proxy = event_loop.create_proxy();
+    register_open_url(proxy.clone());
     let private = args.private;
     let mut app = App::Starting { proxy, args };
     let result = event_loop.run_app(&mut app);

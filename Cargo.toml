@@ -30,6 +30,7 @@ arara-net = { path = "crates/arara-net" }
 arara-shield = { path = "crates/arara-shield" }
 arara-update = { path = "crates/arara-update" }
 arara-download = { path = "crates/arara-download" }
+arara-platform = { path = "crates/arara-platform" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

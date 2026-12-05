@@ -399,22 +399,22 @@ fn place_menu(at: CssRect, w: f32, h: f32, vp: Viewport) -> CssRect {
 
 fn translate_menu_label(action: ContextMenuAction, original: &str) -> String {
     use ContextMenuAction::*;
-    let pt = match action {
-        GoBack => "Voltar",
-        GoForward => "Avançar",
-        Reload => "Recarregar",
-        CopyLink => "Copiar endereço do link",
-        OpenLinkInNewWebView => "Abrir link em nova aba",
-        CopyImageLink => "Copiar endereço da imagem",
-        OpenImageInNewView => "Abrir imagem em nova aba",
-        Cut => "Recortar",
-        Copy => "Copiar",
-        Paste => "Colar",
-        SelectAll => "Selecionar tudo",
+    let key = match action {
+        GoBack => "ctx.back",
+        GoForward => "ctx.forward",
+        Reload => "ctx.reload",
+        CopyLink => "ctx.copy_link",
+        OpenLinkInNewWebView => "ctx.open_link",
+        CopyImageLink => "ctx.copy_image_link",
+        OpenImageInNewView => "ctx.open_image",
+        Cut => "ctx.cut",
+        Copy => "ctx.copy",
+        Paste => "ctx.paste",
+        SelectAll => "ctx.select_all",
         #[allow(unreachable_patterns)]
         _ => return original.to_owned(),
     };
-    pt.to_owned()
+    crate::i18n::t(key).to_owned()
 }
 
 #[cfg(test)]

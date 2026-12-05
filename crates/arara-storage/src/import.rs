@@ -172,8 +172,7 @@ pub fn candidates(os: &str, dirs: &Dirs) -> Vec<Source> {
         }
     };
     let home = dirs.home.clone();
-    let firefox_root;
-    match os {
+    let firefox_root = match os {
         "macos" => {
             let support = home.as_ref().map(|h| h.join("Library/Application Support"));
             let at = |p: &str| support.as_ref().map(|s| s.join(p));
@@ -181,7 +180,7 @@ pub fn candidates(os: &str, dirs: &Dirs) -> Vec<Source> {
             chrome_like(SourceKind::Chromium, at("Chromium"));
             chrome_like(SourceKind::Brave, at("BraveSoftware/Brave-Browser"));
             chrome_like(SourceKind::Edge, at("Microsoft Edge"));
-            firefox_root = at("Firefox/Profiles");
+            at("Firefox/Profiles")
         },
         "windows" => {
             let local = dirs.local_app_data.clone();
@@ -190,7 +189,7 @@ pub fn candidates(os: &str, dirs: &Dirs) -> Vec<Source> {
             chrome_like(SourceKind::Chromium, at("Chromium/User Data"));
             chrome_like(SourceKind::Brave, at("BraveSoftware/Brave-Browser/User Data"));
             chrome_like(SourceKind::Edge, at("Microsoft/Edge/User Data"));
-            firefox_root = dirs.app_data.as_ref().map(|a| a.join("Mozilla/Firefox/Profiles"));
+            dirs.app_data.as_ref().map(|a| a.join("Mozilla/Firefox/Profiles"))
         },
         _ => {
             let config = home.as_ref().map(|h| h.join(".config"));
@@ -199,9 +198,9 @@ pub fn candidates(os: &str, dirs: &Dirs) -> Vec<Source> {
             chrome_like(SourceKind::Chromium, at("chromium"));
             chrome_like(SourceKind::Brave, at("BraveSoftware/Brave-Browser"));
             chrome_like(SourceKind::Edge, at("microsoft-edge"));
-            firefox_root = home.as_ref().map(|h| h.join(".mozilla/firefox"));
+            home.as_ref().map(|h| h.join(".mozilla/firefox"))
         },
-    }
+    };
     if let Some(places) = firefox_root.as_deref().and_then(latest_firefox_places) {
         out.push(Source {
             kind: SourceKind::Firefox,

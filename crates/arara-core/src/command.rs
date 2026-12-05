@@ -34,6 +34,9 @@ pub enum Command {
     ShowDownloads,
     ShowSettings,
     ShowAbout,
+    /// "Site não funciona": abre `arara://report` com o endereço e os erros
+    /// do console da aba atual.
+    ReportSite,
     ToggleDevTools,
     /// Relê a árvore do DOM da aba inspecionada (`arara://inspect`).
     InspectRefresh,

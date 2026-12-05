@@ -89,6 +89,8 @@ pub struct Shared {
     /// Ligado pelo gerenciador quando algum download muda.
     pub downloads_changed: Arc<std::sync::atomic::AtomicBool>,
     pub inspector: Arc<crate::inspector::Inspector>,
+    /// Rascunho e estado do relatório "Site não funciona" (`arara://report`).
+    pub report: crate::report::Shared,
 }
 
 // A ordem dos campos é a ordem de destruição e importa: primeiro as webviews,
@@ -147,6 +149,7 @@ pub struct Browser {
     screenshot: Option<(std::path::PathBuf, std::time::Instant, bool)>,
     webdriver: Option<crate::webdriver::WebDriverState>,
     inspector: Arc<crate::inspector::Inspector>,
+    report: crate::report::Shared,
 }
 
 impl Browser {
@@ -171,6 +174,7 @@ impl Browser {
             downloads,
             downloads_changed,
             inspector,
+            report,
         } = shared;
         let size = window.inner_size();
         let hidpi = window.scale_factor() as f32;
@@ -266,6 +270,7 @@ impl Browser {
             screenshot: config.screenshot,
             webdriver: config.webdriver,
             inspector,
+            report,
         };
         browser.apply_settings();
         browser.open_initial_tabs(config.initial_urls, config.restore_session);
@@ -630,6 +635,22 @@ impl Browser {
             },
             Command::ShowAbout => {
                 self.open_tab(Url::parse("arara://about/").ok(), true);
+            },
+            Command::ReportSite => {
+                let draft = self.tabs.active().and_then(|tab| {
+                    let url = tab.url.clone()?;
+                    let console_errors = self
+                        .webviews
+                        .get(&tab.id)
+                        .map(|w| self.inspector.errors(w.id()))
+                        .unwrap_or_default();
+                    Some(crate::report::Draft { url, console_errors })
+                });
+                if let Ok(mut state) = self.report.lock() {
+                    state.draft = draft;
+                    state.status = crate::report::Status::Idle;
+                }
+                self.open_tab(Url::parse("arara://report/").ok(), true);
             },
             Command::ShowDownloads => {
                 self.open_tab(Url::parse("arara://downloads/").ok(), true);
@@ -1080,23 +1101,25 @@ impl Browser {
             return;
         }
         self.dismiss_popup();
+        use crate::i18n::t;
         let entries: &[(&str, Option<Command>)] = &[
-            ("Nova aba", Some(Command::NewTab)),
-            ("Nova janela", Some(Command::NewWindow)),
-            ("Nova janela privativa", Some(Command::NewPrivateWindow)),
+            (t("menu.new_tab"), Some(Command::NewTab)),
+            (t("menu.new_window"), Some(Command::NewWindow)),
+            (t("menu.new_private"), Some(Command::NewPrivateWindow)),
             ("", None),
-            ("Histórico", Some(Command::ShowHistory)),
-            ("Favoritos", Some(Command::ShowBookmarks)),
-            ("Downloads", Some(Command::ShowDownloads)),
-            ("Reabrir aba fechada", Some(Command::ReopenClosedTab)),
+            (t("menu.history"), Some(Command::ShowHistory)),
+            (t("menu.bookmarks"), Some(Command::ShowBookmarks)),
+            (t("menu.downloads"), Some(Command::ShowDownloads)),
+            (t("menu.reopen"), Some(Command::ReopenClosedTab)),
             ("", None),
-            ("Aumentar zoom", Some(Command::ZoomIn)),
-            ("Diminuir zoom", Some(Command::ZoomOut)),
-            ("Tamanho original", Some(Command::ZoomReset)),
+            (t("menu.zoom_in"), Some(Command::ZoomIn)),
+            (t("menu.zoom_out"), Some(Command::ZoomOut)),
+            (t("menu.zoom_reset"), Some(Command::ZoomReset)),
             ("", None),
-            ("Configurações", Some(Command::ShowSettings)),
-            ("Sobre o Arara", Some(Command::ShowAbout)),
-            ("Sair", Some(Command::Quit)),
+            (t("menu.report"), Some(Command::ReportSite)),
+            (t("menu.settings"), Some(Command::ShowSettings)),
+            (t("menu.about"), Some(Command::ShowAbout)),
+            (t("menu.quit"), Some(Command::Quit)),
         ];
         let popup = Popup::app_menu(entries, anchor_right, self.viewport());
         self.open_popup(popup);
@@ -1223,7 +1246,7 @@ impl Browser {
     fn update_window_title(&self) {
         let title = self.tabs.active().map(|t| t.display_title()).unwrap_or_default();
         let suffix = if self.private {
-            "Arara (privativo)"
+            crate::i18n::t("window.private")
         } else {
             "Arara"
         };
@@ -1352,6 +1375,23 @@ impl Browser {
         }
         if quit_after {
             self.quit_requested = true;
+        }
+    }
+
+    /// URLs que o sistema mandou abrir (outro processo `arara URL` ou, no
+    /// macOS, o evento Apple): uma aba nova para cada, e a janela vem para frente.
+    pub fn open_urls(&mut self, urls: Vec<String>) {
+        let mut opened = false;
+        for input in urls {
+            if let Some(target) = arara_net::classify(&input, &self.engines).map(|r| r.url().clone()) {
+                self.open_tab(Some(target), true);
+                opened = true;
+            }
+        }
+        if opened {
+            self.window.set_minimized(false);
+            self.window.focus_window();
+            self.mark_changed();
         }
     }
 

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="{{t:meta.lang}}">
 <head>
 <meta charset="utf-8">
 <title>Arara</title>
@@ -121,27 +121,27 @@
 </style>
 </head>
 <body>
-  <div id="tabs"><button id="newtab" title="Nova aba (⌘T)">+</button></div>
+  <div id="tabs"><button id="newtab" title="{{t:toolbar.new_tab}}">+</button></div>
   <div id="bar">
-    <button class="btn" id="back" title="Voltar" disabled>&#8592;</button>
-    <button class="btn" id="fwd" title="Avançar" disabled>&#8594;</button>
-    <button class="btn" id="reload" title="Recarregar (⌘R)">&#8635;</button>
+    <button class="btn" id="back" title="{{t:toolbar.back}}" disabled>&#8592;</button>
+    <button class="btn" id="fwd" title="{{t:toolbar.forward}}" disabled>&#8594;</button>
+    <button class="btn" id="reload" title="{{t:toolbar.reload}}">&#8635;</button>
     <div id="omni">
       <span id="lock">&#9679;</span>
-      <input id="url" spellcheck="false" autocomplete="off" placeholder="Pesquise ou digite um endereço">
+      <input id="url" spellcheck="false" autocomplete="off" placeholder="{{t:toolbar.url}}">
       <div id="suggest"></div>
     </div>
-    <button class="btn" id="star" title="Favoritar (⌘D)">&#9734;</button>
-    <button class="btn" id="shield" title="Proteção contra rastreadores"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2.5 4 5.5v6c0 5 3.4 8.8 8 10 4.6-1.2 8-5 8-10v-6z"/></svg><span class="count" hidden></span></button>
-    <button class="btn" id="dl" title="Downloads (⌘⇧J)" hidden><svg class="arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><svg class="ring" viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="none" stroke="#d9342b" stroke-width="2.5" pathLength="100" stroke-dasharray="0 100"/></svg></button>
-    <button class="btn" id="menu" title="Menu">&#9776;</button>
+    <button class="btn" id="star" title="{{t:toolbar.star}}">&#9734;</button>
+    <button class="btn" id="shield" title="{{t:toolbar.shield}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2.5 4 5.5v6c0 5 3.4 8.8 8 10 4.6-1.2 8-5 8-10v-6z"/></svg><span class="count" hidden></span></button>
+    <button class="btn" id="dl" title="{{t:toolbar.downloads}}" hidden><svg class="arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><svg class="ring" viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="none" stroke="#d9342b" stroke-width="2.5" pathLength="100" stroke-dasharray="0 100"/></svg></button>
+    <button class="btn" id="menu" title="{{t:toolbar.menu}}">&#9776;</button>
   </div>
   <div id="find">
-    <input id="find-q" spellcheck="false" autocomplete="off" placeholder="Localizar na página">
+    <input id="find-q" spellcheck="false" autocomplete="off" placeholder="{{t:toolbar.find}}">
     <span id="find-count"></span>
-    <button class="btn" id="find-prev" title="Anterior (Shift+Enter)">&#8593;</button>
-    <button class="btn" id="find-next" title="Próxima (Enter)">&#8595;</button>
-    <button class="btn" id="find-close" title="Fechar (Esc)">&#10005;</button>
+    <button class="btn" id="find-prev" title="{{t:toolbar.find_prev}}">&#8593;</button>
+    <button class="btn" id="find-next" title="{{t:toolbar.find_next}}">&#8595;</button>
+    <button class="btn" id="find-close" title="{{t:toolbar.find_close}}">&#10005;</button>
   </div>
 <script>
 "use strict";
@@ -175,7 +175,7 @@ function renderTabs() {
     tab.title = t.title;
     tab.append(el("span", "dot"), el("span", "title", t.title));
     const close = el("button", "close", "×");
-    close.title = "Fechar aba (⌘W)";
+    close.title = {{j:toolbar.close_tab}};
     close.addEventListener("mousedown", (e) => { e.stopPropagation(); send({ cmd: "close", id: t.id }); });
     tab.append(close);
     tab.addEventListener("mousedown", (e) => {
@@ -195,11 +195,11 @@ function render(s) {
   $("back").disabled = !s.canBack;
   $("fwd").disabled = !s.canForward;
   $("reload").innerHTML = s.loading ? "&#10005;" : "&#8635;";
-  $("reload").title = s.loading ? "Parar" : "Recarregar (⌘R)";
+  $("reload").title = s.loading ? {{j:toolbar.stop}} : {{j:toolbar.reload}};
   if (!editing) $("url").value = s.displayUrl || "";
   const lock = $("lock");
   lock.className = s.secure ? "secure" : "";
-  lock.title = s.secure ? "Conexão segura" : "Conexão não segura";
+  lock.title = s.secure ? {{j:toolbar.secure}} : {{j:toolbar.insecure}};
   $("star").className = "btn" + (s.bookmarked ? " on" : "");
   $("star").innerHTML = s.bookmarked ? "&#9733;" : "&#9734;";
   const shield = $("shield");
@@ -217,11 +217,11 @@ function render(s) {
   const pct = indeterminate ? 25 : Math.round(Math.max(0, s.downloadsProgress) * 100);
   ring.querySelector("circle").setAttribute("stroke-dasharray", pct + " 100");
   dl.title = s.downloadsActive > 0
-    ? `${s.downloadsActive} download(s) em andamento` + (indeterminate ? "" : ` (${pct}%)`)
-    : "Downloads (⌘⇧J)";
+    ? {{j:toolbar.downloads_active}}.replace("{0}", s.downloadsActive) + (indeterminate ? "" : ` (${pct}%)`)
+    : {{j:toolbar.downloads}};
   shield.title = s.shieldOn
-    ? `Proteção ativa: ${s.blocked} rastreador(es) bloqueado(s). Clique para desativar neste site.`
-    : "Proteção desativada neste site. Clique para ativar.";
+    ? {{j:toolbar.shield_on}}.replace("{0}", s.blocked)
+    : {{j:toolbar.shield_off}};
 }
 
 function focusLocation() {
@@ -260,7 +260,7 @@ function closeFind() {
 }
 function findResult(text) {
   const q = $("find-q").value;
-  $("find-count").textContent = q ? text.replace("/", " de ") : "";
+  $("find-count").textContent = q ? text.replace("/", {{j:toolbar.find_of}}) : "";
   $("find-q").classList.toggle("none", !!q && text.startsWith("0/"));
 }
 const findQ = $("find-q");

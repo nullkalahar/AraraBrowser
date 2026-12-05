@@ -39,13 +39,13 @@ pub fn upload_url() -> Option<String> {
 }
 
 /// Só HTTPS; HTTP apenas para um servidor local (testes).
-fn allowed(url: &str) -> bool {
+pub(crate) fn allowed(url: &str) -> bool {
     url.starts_with("https://")
         || url.starts_with("http://127.0.0.1:")
         || url.starts_with("http://localhost:")
 }
 
-fn post(url: &str, body: &str) -> Result<(), String> {
+pub(crate) fn post(url: &str, body: &str) -> Result<(), String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(30)))
         .build()
