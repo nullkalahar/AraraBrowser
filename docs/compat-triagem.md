@@ -28,6 +28,36 @@ As 127 foram classificadas **sem abrir o navegador**: baixando o HTML da página
 
 Estimativa, excluindo bloqueios de propósito e recusas do servidor: (549 + 3) de (679 − 32 − 28) = 552 de 619, cerca de **89%**. A meta continua 98%.
 
+## Falhas do motor agrupadas por causa (05/12/2026)
+
+Os erros de JS que o painel coletou (`arara::console`) na rodada de triagem
+cobrem 38 dos sites que falharam. Agrupando pela primeira causa:
+
+| Causa | Sites | Correção |
+|---|---|---|
+| `IntersectionObserver` ausente | ≈25: tiktok, airbnb, tumblr, intuit, anthropic, stanford, time, wired, nike, kick, deepseek, supabase, intercom, timeweb, indiatimes, ui.com, publicnode, ivi.ru, dzen/yandex, shopee (.com.br e .co.id), pages.dev, stripchat | **Ligado** (`dom_intersection_observer_enabled`; o Servo 0.8 já implementa). Ver `arara_preferences()` em `arara-engine` |
+| `adoptedStyleSheets` ausente | github.com | **Ligado** (`dom_adoptedstylesheet_enabled`) |
+| `document.fonts` (FontFace) ausente | vk.ru | **Ligado** (`dom_fontface_enabled`) |
+| Web Animations (`Element.animate`, `getAnimations`) | bsky.app, airbnb | Pendente: a implementação do Servo 0.8 é parcial; expor pela metade troca um erro por outro |
+| `cookieStore` ausente | wired.com | Pendente (depois do IntersectionObserver, que é o primeiro erro do site) |
+| SVG `getTotalLength` | dreamhost.com | Pendente: API de geometria do SVG não implementada no Servo 0.8 |
+| Erros do próprio YouTube (`li`, módulo `late,app`) | youtube.com, youtu.be | Investigar com o noturno: o pacote de JS do YouTube espera APIs que faltam antes de chegar à mídia (agora ligada, ADR 0017) |
+| Rede/servidor (`Network Error`, anúncios, captcha) | tiktok, yahoo.co.jp, twitch, dailymotion | Não é do motor |
+| Mídia sem suporte (`MEDIA_ERR_SRC_NOT_SUPPORTED`) | amazon.ca (player de vídeo) | Resolvido pela mídia (ADR 0017) |
+
+Fora do JS: **76 sites** geravam relatório de falha ao fechar (pânico do
+surfman na thread WebGL do macOS, contexto descartado sem
+`destroy_context`). Corrigido em `patches/servo-webgl`.
+
+Estimativa: dos sites acima, ≈22 estavam de fato em branco (pages.dev e
+stripchat já contavam como ok). Se todos carregarem, a taxa sobe de (552 de
+619) ≈89% para ≈93% excluindo bloqueios de propósito e recusas de servidor, e
+de 81% para ≈84% bruto. **Ainda não medido:** depende da próxima
+rodada do noturno no Linux. Para a meta de 90% bruto falta, em ordem de
+impacto: IndexedDB (WhatsApp Web, Google Docs; antes, fazer o "limpar dados
+do site" apagá-lo — o `StorageType` do Servo 0.8 não o cobre), Web
+Animations completa e atualizar para o Servo 0.9.
+
 ## Próximo passo
 
 Rodar as 46 páginas "com conteúdo" com a coleta de erros de JS do painel (`arara::console`), de preferência no CI noturno, e agrupar por erro. A primeira tentativa foi interrompida porque abria janelas na máquina de desenvolvimento.

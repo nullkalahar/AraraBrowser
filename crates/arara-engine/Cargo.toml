@@ -20,3 +20,10 @@ tracing.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+# Áudio e vídeo pelo GStreamer (ADR 0017). Exige as bibliotecas do GStreamer
+# no build e na execução: sistema no Linux, cópia mínima empacotada no macOS e
+# no Windows (tools/gstreamer.sh, tools/package-*). Sem a feature, o Servo usa
+# o backend vazio: <video> e <audio> não tocam.
+media = ["servo/media-gstreamer"]

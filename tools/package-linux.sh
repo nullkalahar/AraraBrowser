@@ -3,6 +3,12 @@
 #   arara-<versão>-linux-<arquitetura>.tar.gz   (descompactar e rodar)
 #   arara_<versão>_<arquitetura-deb>.deb       (Debian/Ubuntu; requer dpkg-deb)
 # Uso: tools/package-linux.sh [--skip-build]
+#
+# Mídia (ADR 0017): no Linux o Arara usa o GStreamer do sistema. O build leva
+# `--features media` (precisa dos -dev de `tools/gstreamer.sh --deps-apt`); o
+# .deb declara as bibliotecas e os plugins como dependências. O .tar.gz
+# portátil também depende do GStreamer do sistema.
+# ARARA_NO_MEDIA=1 compila sem mídia.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -17,7 +23,24 @@ OUT=target/package
 NAME="arara-${VERSION}-linux-${ARCH}"
 
 if [[ "${1:-}" != "--skip-build" ]]; then
-  cargo build --release -p arara-app
+  if [[ "${ARARA_NO_MEDIA:-}" != 1 ]]; then
+    cargo build --release -p arara-app --features media
+  else
+    cargo build --release -p arara-app
+  fi
+fi
+
+# Dependências de mídia do .deb, se o binário foi compilado com GStreamer.
+# Bibliotecas que o binário liga (Depends) e plugins que tocam os formatos da
+# web (base: Ogg/Vorbis/Opus/Theora; good: MP4, WebM, VP8/VP9; libav: H.264,
+# AAC; bad: libgstplay/webrtc). O libav fica em Recommends: algumas
+# distribuições o separam por causa das patentes de H.264/AAC.
+MEDIA_DEPENDS=""
+MEDIA_RECOMMENDS=""
+if objdump -p target/release/arara 2>/dev/null | grep -q 'NEEDED.*libgstreamer-1.0'; then
+  MEDIA_DEPENDS=", libgstreamer1.0-0 (>= 1.20), libgstreamer-plugins-base1.0-0, libgstreamer-plugins-bad1.0-0, libgstreamer-gl1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good"
+  MEDIA_RECOMMENDS="Recommends: gstreamer1.0-libav, gstreamer1.0-plugins-bad, gstreamer1.0-pulseaudio | gstreamer1.0-pipewire
+"
 fi
 
 # Árvore comum (layout FHS sob um prefixo).
@@ -64,8 +87,8 @@ Section: web
 Priority: optional
 Architecture: ${DEB_ARCH}
 Installed-Size: ${SIZE_KB}
-Depends: libc6, libfontconfig1, libfreetype6, libxkbcommon0, libegl1, libgl1, libx11-6, libxcursor1, libxrandr2, libxi6
-Provides: www-browser
+Depends: libc6, libfontconfig1, libfreetype6, libxkbcommon0, libegl1, libgl1, libx11-6, libxcursor1, libxrandr2, libxi6${MEDIA_DEPENDS}
+${MEDIA_RECOMMENDS}Provides: www-browser
 Maintainer: Arara <dev@arara.invalid>
 Homepage: https://arara.invalid
 Description: Navegador web rápido, seguro e privado

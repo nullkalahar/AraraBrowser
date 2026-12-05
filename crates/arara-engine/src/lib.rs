@@ -18,3 +18,39 @@ pub mod origin {
 
 /// Versão do Servo embutida.
 pub const ENGINE_VERSION: &str = "0.8.0";
+
+/// Preferências do motor que o Arara muda em relação ao padrão do Servo.
+///
+/// O Servo 0.8 já implementa estas APIs, mas as deixa desligadas como
+/// "experimentais". A triagem do Tranco top 1.000 (docs/compat-triagem.md)
+/// mostrou que a falta delas deixa páginas em branco:
+/// - `IntersectionObserver`: a causa mais comum (≈25 dos 38 sites com erro de
+///   JS coletado: Next.js, React, Astro; tiktok, airbnb, tumblr, intuit...);
+/// - `adoptedStyleSheets`: github.com (web components do Primer);
+/// - `document.fonts` (FontFace): vk.ru e quem espera fontes carregarem.
+///
+/// Ficam de fora, de propósito: IndexedDB (o "limpar dados do site" ainda não
+/// apaga o que ele guarda — o `StorageType` do Servo 0.8 não o cobre) e Web
+/// Animations (`Element.animate` sem `finished`/`getAnimations`; expor pela
+/// metade faz sites que detectam a API quebrarem de outro jeito).
+pub fn arara_preferences() -> Preferences {
+    let mut prefs = Preferences::default();
+    prefs.dom_intersection_observer_enabled = true;
+    prefs.dom_adoptedstylesheet_enabled = true;
+    prefs.dom_fontface_enabled = true;
+    prefs
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn web_platform_features_on() {
+        let p = super::arara_preferences();
+        assert!(p.dom_intersection_observer_enabled);
+        assert!(p.dom_adoptedstylesheet_enabled);
+        assert!(p.dom_fontface_enabled);
+        // Fora até cobrir a limpeza de dados do site.
+        assert!(!p.dom_indexeddb_enabled);
+        assert!(!p.dom_web_animations_enabled);
+    }
+}

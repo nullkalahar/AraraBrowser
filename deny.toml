@@ -1,6 +1,8 @@
 # Política de dependências do Arara (cargo-deny).
 [graph]
 all-features = false
+# Mídia (ADR 0017): as crates do GStreamer entram nos pacotes de lançamento.
+features = ["arara-app/media"]
 
 [advisories]
 # Vulnerabilidades conhecidas (RustSec) quebram o build.
