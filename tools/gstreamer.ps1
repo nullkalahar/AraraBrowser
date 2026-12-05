@@ -1,4 +1,4 @@
-# GStreamer para compilar e empacotar o Arara com áudio e vídeo no Windows (ADR 0017).
+# GStreamer para compilar e empacotar o Arara com áudio e vídeo no Windows (ADR 0023).
 # Baixa os MSI oficiais (runtime + devel, MSVC x86_64), confere o SHA-256
 # fixado e EXTRAI com `msiexec /a` (instalação administrativa: só copia os
 # arquivos, nada é registrado no sistema) para .toolchain\gstreamer\<versão>.

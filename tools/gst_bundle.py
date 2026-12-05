@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copia um GStreamer mínimo para dentro do pacote do Arara (ADR 0017).
+"""Copia um GStreamer mínimo para dentro do pacote do Arara (ADR 0023).
 
 Copia os plugins que o Servo carrega explicitamente (mesma lista do
 `servo/gstreamer_plugin_lists`, abaixo) e o fecho das bibliotecas de que eles

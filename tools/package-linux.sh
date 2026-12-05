@@ -4,7 +4,7 @@
 #   arara_<versão>_<arquitetura-deb>.deb       (Debian/Ubuntu; requer dpkg-deb)
 # Uso: tools/package-linux.sh [--skip-build]
 #
-# Mídia (ADR 0017): no Linux o Arara usa o GStreamer do sistema. O build leva
+# Mídia (ADR 0023): no Linux o Arara usa o GStreamer do sistema. O build leva
 # `--features media` (precisa dos -dev de `tools/gstreamer.sh --deps-apt`); o
 # .deb declara as bibliotecas e os plugins como dependências. O .tar.gz
 # portátil também depende do GStreamer do sistema.

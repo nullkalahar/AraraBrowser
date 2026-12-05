@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""E2E de mídia pelo WebDriver (ADR 0017). Abre a página de tests/pages/media,
+"""E2E de mídia pelo WebDriver (ADR 0023). Abre a página de tests/pages/media,
 dá play nos dois vídeos e exige, para cada um: sem erro, dimensões do vídeo
 conhecidas e `currentTime` avançando. Também confere `canPlayType` dos
 codecs da beta. Só biblioteca padrão.

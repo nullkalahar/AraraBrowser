@@ -89,7 +89,7 @@ pub const MACOS_CONTENT_PROFILE_STAGE2: &str = r#"
 (allow mach-lookup (global-name "com.apple.fonts"))
 (allow user-preference-read (preference-domain "com.apple.CoreText"))
 
-; Som (ADR 0017): o GStreamer do Servo toca no processo de conteúdo e o
+; Som (ADR 0023): o GStreamer do Servo toca no processo de conteúdo e o
 ; osxaudiosink fala com o servidor de áudio do sistema. O microfone continua
 ; protegido pela permissão do macOS (TCC), que este processo não pede.
 (allow mach-lookup
@@ -100,7 +100,7 @@ pub const MACOS_CONTENT_PROFILE_STAGE2: &str = r#"
 
 /// Pasta do socket do servidor de som (PulseAudio ou PipeWire com
 /// pipewire-pulse) que a sandbox de arquivos do Linux deixa visível, para o
-/// GStreamer tocar áudio no processo de conteúdo (ADR 0017). Vem de
+/// GStreamer tocar áudio no processo de conteúdo (ADR 0023). Vem de
 /// `PULSE_SERVER=unix:<socket>` ou de `$XDG_RUNTIME_DIR/pulse`. Só pastas
 /// absolutas; `None` se não houver servidor de som.
 pub fn sound_socket_dir(
@@ -473,7 +473,7 @@ mod imp {
                 },
                 None => None,
             };
-            // Som (ADR 0017): a pasta do socket do PulseAudio/PipeWire. Pode
+            // Som (ADR 0023): a pasta do socket do PulseAudio/PipeWire. Pode
             // estar em /tmp também, então o descritor vem antes da montagem.
             let sound = super::super::sound_socket_dir(
                 std::env::var_os("PULSE_SERVER").as_deref(),

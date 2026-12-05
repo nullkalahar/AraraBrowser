@@ -2,7 +2,7 @@
 # Empacota o Arara para macOS: Arara.app + Arara.dmg em target/package/.
 # Uso: source ./env.sh && tools/package-macos.sh [--skip-build]
 #
-# Mídia (ADR 0017): o build leva `--features media` quando há GStreamer
+# Mídia (ADR 0023): o build leva `--features media` quando há GStreamer
 # (tools/gstreamer.sh). Um GStreamer mínimo — só os plugins que o Servo carrega
 # e as bibliotecas de que eles dependem — vai em Contents/MacOS/lib.
 # ARARA_NO_MEDIA=1 empacota sem mídia.
@@ -65,7 +65,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
-  <!-- Mídia (ADR 0017): o VideoToolbox precisa do IOKit, que a sandbox do
+  <!-- Mídia (ADR 0023): o VideoToolbox precisa do IOKit, que a sandbox do
        processo de conteúdo nega; os decodificadores de software (libav, vpx)
        ficam com a vez. O registro de plugins não forka (exec é negado). -->
   <key>LSEnvironment</key>

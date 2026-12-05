@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GStreamer para compilar e empacotar o Arara com áudio e vídeo (ADR 0017).
+# GStreamer para compilar e empacotar o Arara com áudio e vídeo (ADR 0023).
 #
 # macOS: baixa os pacotes oficiais (runtime + devel) de gstreamer.freedesktop.org,
 # confere o SHA-256 fixado abaixo e EXTRAI (pkgutil --expand-full) para

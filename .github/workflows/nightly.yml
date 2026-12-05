@@ -29,7 +29,7 @@ jobs:
           sudo apt-get install -y libx11-dev libxkbcommon-dev libxkbcommon-x11-0 libxcursor-dev libxrandr-dev \
             libxi-dev libegl1-mesa-dev libgl1-mesa-dri libfontconfig1-dev libfreetype6-dev \
             libharfbuzz-dev xvfb clang libclang-dev fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
-          # Mídia (ADR 0017): YouTube e afins entram no painel com áudio e vídeo.
+          # Mídia (ADR 0023): YouTube e afins entram no painel com áudio e vídeo.
           sudo apt-get install -y $(tools/gstreamer.sh --deps-apt)
           echo "LIBCLANG_PATH=$(dirname "$(readlink -f "$(command -v clang)")")/../lib" >> "$GITHUB_ENV"
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0

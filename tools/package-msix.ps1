@@ -49,7 +49,7 @@ $publisher = $certObj.Subject
 
 # Conteúdo: executável assinado, ícones e manifesto.
 Copy-Item target\release\arara.exe $stage
-# GStreamer mínimo ao lado do executável (ADR 0017); sem mídia, não faz nada.
+# GStreamer mínimo ao lado do executável (ADR 0023); sem mídia, não faz nada.
 if ($env:ARARA_GSTREAMER_PREFIX) {
   python -I tools/gst_bundle.py --gst $env:ARARA_GSTREAMER_PREFIX --bin "$stage\arara.exe" --out $stage
   if ($LASTEXITCODE -ne 0) { throw "falha ao empacotar o GStreamer" }

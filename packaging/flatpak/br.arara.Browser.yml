@@ -7,7 +7,7 @@ runtime: org.freedesktop.Platform
 runtime-version: "24.08"
 sdk: org.freedesktop.Sdk
 command: arara
-# Mídia (ADR 0017): o runtime do Freedesktop já traz GStreamer (core, base,
+# Mídia (ADR 0023): o runtime do Freedesktop já traz GStreamer (core, base,
 # good, bad e libav); o FFmpeg com H.264/AAC vem desta extensão, instalada
 # automaticamente pelo Flatpak junto com o app.
 add-extensions:

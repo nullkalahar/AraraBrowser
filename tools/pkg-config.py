@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""pkg-config mínimo para compilar com o GStreamer extraído no macOS (ADR 0017).
+"""pkg-config mínimo para compilar com o GStreamer extraído no macOS (ADR 0023).
 
 O framework oficial do GStreamer não traz pkg-config, e o ambiente do Arara
 não usa Homebrew. Isto cobre só o que as crates `pkg-config`/`system-deps`

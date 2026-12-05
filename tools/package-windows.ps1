@@ -1,7 +1,7 @@
 # Empacota o Arara para Windows: target\package\arara-<versão>-windows-x64.zip
 # Uso: pwsh tools/package-windows.ps1 [-SkipBuild]
 # MSIX e Authenticode exigem certificado de assinatura (etapa de lançamento).
-# Mídia (ADR 0017): com GStreamer (tools/gstreamer.ps1) o build leva
+# Mídia (ADR 0023): com GStreamer (tools/gstreamer.ps1) o build leva
 # `--features media` e um GStreamer mínimo (plugins que o Servo carrega e suas
 # DLLs) vai ao lado do arara.exe. -NoMedia empacota sem.
 param([switch]$SkipBuild, [switch]$NoMedia)

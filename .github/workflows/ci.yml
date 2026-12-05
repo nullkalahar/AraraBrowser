@@ -59,7 +59,7 @@ jobs:
           sudo apt-get install -y libx11-dev libxkbcommon-dev libxkbcommon-x11-0 libxcursor-dev libxrandr-dev \
             libxi-dev libegl1-mesa-dev libgl1-mesa-dri libfontconfig1-dev libfreetype6-dev \
             libharfbuzz-dev xvfb clang libclang-dev
-          # Mídia (ADR 0017): GStreamer do sistema; ffmpeg gera os vídeos do
+          # Mídia (ADR 0023): GStreamer do sistema; ffmpeg gera os vídeos do
           # E2E; pulseaudio dá um servidor de som (sem placa) ao xvfb.
           sudo apt-get install -y $(tools/gstreamer.sh --deps-apt) ffmpeg pulseaudio
           # O bindgen (mozangle) precisa do libclang da mesma versão dos headers

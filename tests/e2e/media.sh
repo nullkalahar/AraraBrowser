@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# E2E de áudio e vídeo (ADR 0017): gera um MP4 (H.264 + AAC) e um WebM
+# E2E de áudio e vídeo (ADR 0023): gera um MP4 (H.264 + AAC) e um WebM
 # (VP9 + Opus) com o ffmpeg, serve-os localmente e confere pelo WebDriver que
 # os dois tocam. Só no CI do Linux (sob xvfb); no Mac abriria uma janela.
 # Uso: tests/e2e/media.sh [binário]

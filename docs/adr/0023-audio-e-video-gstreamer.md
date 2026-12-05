@@ -1,4 +1,4 @@
-# 0017 — Áudio e vídeo pelo GStreamer
+# 0023 — Áudio e vídeo pelo GStreamer
 
 **Data:** 05/12/2026 · **Estado:** aceito (licenças: revisão jurídica pendente antes da beta pública)
 

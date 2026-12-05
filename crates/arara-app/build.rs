@@ -1,4 +1,4 @@
-//! macOS com a feature `media` (ADR 0017): o GStreamer extraído por
+//! macOS com a feature `media` (ADR 0023): o GStreamer extraído por
 //! `tools/gstreamer.sh` usa nomes de instalação `@rpath/...`, então o binário
 //! de desenvolvimento e os testes ganham um rpath para a pasta dele. O pacote
 //! troca esse rpath absoluto pelo de `Contents/MacOS/lib` (`tools/gst_bundle.py`).

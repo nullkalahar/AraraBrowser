@@ -23,4 +23,4 @@ Um ADR aceito não é editado: se a decisão mudar, escreva outro que o substitu
 | [0016](0016-inspetor-embutido.md) | Inspetor embutido (F12) | Aceito |
 | [0017](0017-fluxo-de-lancamento.md) | Fluxo de lançamento da beta | Aceito |
 | [0018](0018-isolamento-das-paginas-internas.md) | Isolamento das páginas internas | Aceito |
-| [0017](0017-audio-e-video-gstreamer.md) | Áudio e vídeo pelo GStreamer | Aceito |
+| [0023](0023-audio-e-video-gstreamer.md) | Áudio e vídeo pelo GStreamer | Aceito |

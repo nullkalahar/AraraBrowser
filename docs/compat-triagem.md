@@ -41,9 +41,9 @@ cobrem 38 dos sites que falharam. Agrupando pela primeira causa:
 | Web Animations (`Element.animate`, `getAnimations`) | bsky.app, airbnb | Pendente: a implementação do Servo 0.8 é parcial; expor pela metade troca um erro por outro |
 | `cookieStore` ausente | wired.com | Pendente (depois do IntersectionObserver, que é o primeiro erro do site) |
 | SVG `getTotalLength` | dreamhost.com | Pendente: API de geometria do SVG não implementada no Servo 0.8 |
-| Erros do próprio YouTube (`li`, módulo `late,app`) | youtube.com, youtu.be | Investigar com o noturno: o pacote de JS do YouTube espera APIs que faltam antes de chegar à mídia (agora ligada, ADR 0017) |
+| Erros do próprio YouTube (`li`, módulo `late,app`) | youtube.com, youtu.be | Investigar com o noturno: o pacote de JS do YouTube espera APIs que faltam antes de chegar à mídia (agora ligada, ADR 0023) |
 | Rede/servidor (`Network Error`, anúncios, captcha) | tiktok, yahoo.co.jp, twitch, dailymotion | Não é do motor |
-| Mídia sem suporte (`MEDIA_ERR_SRC_NOT_SUPPORTED`) | amazon.ca (player de vídeo) | Resolvido pela mídia (ADR 0017) |
+| Mídia sem suporte (`MEDIA_ERR_SRC_NOT_SUPPORTED`) | amazon.ca (player de vídeo) | Resolvido pela mídia (ADR 0023) |
 
 Fora do JS: **76 sites** geravam relatório de falha ao fechar (pânico do
 surfman na thread WebGL do macOS, contexto descartado sem
