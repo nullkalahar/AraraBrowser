@@ -12,6 +12,11 @@ $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 
 $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+# Avisos de licença (embutidos em arara://about/licencas e copiados no pacote).
+if (-not (Test-Path THIRD_PARTY_NOTICES) -or (Get-Item THIRD_PARTY_NOTICES).Length -eq 0) {
+  python -I tools/third_party_notices.py
+  if ($LASTEXITCODE -ne 0) { throw "falha ao gerar THIRD_PARTY_NOTICES" }
+}
 if (-not $SkipBuild) { cargo build --release -p arara-app }
 
 # Ferramentas do Windows SDK.
@@ -49,6 +54,7 @@ $publisher = $certObj.Subject
 
 # Conteúdo: executável assinado, ícones e manifesto.
 Copy-Item target\release\arara.exe $stage
+Copy-Item LICENSE, THIRD_PARTY_NOTICES $stage
 & $signtool sign /fd SHA256 /f $pfx /p $password /tr http://timestamp.digicert.com /td SHA256 "$stage\arara.exe"
 if ($LASTEXITCODE -ne 0) { throw "falha ao assinar arara.exe" }
 python tools/make_icon.py "$stage\Assets\Square44x44Logo.png" 44

@@ -1,0 +1,10 @@
+# "Site não funciona": o comando do menu abre arara://report com a prévia do
+# que seria enviado (sem servidor configurado, nada sai).
+# Requer o servidor de tests/pages/downloads em 127.0.0.1:8766 (run.sh sobe).
+wait 3
+navigate http://127.0.0.1:8766/index.html?token=segredo
+wait 3
+command {"cmd":"report-site"}
+wait 2
+screenshot target/e2e/report.png
+quit

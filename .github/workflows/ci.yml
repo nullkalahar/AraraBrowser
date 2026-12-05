@@ -31,12 +31,12 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy -p arara-core -p arara-net -p arara-storage -p arara-privacy -p arara-shield -p arara-update -p arara-sandbox -p arara-download -p arara-collector --all-targets -- -D warnings
+      - run: cargo clippy -p arara-core -p arara-net -p arara-storage -p arara-privacy -p arara-shield -p arara-update -p arara-sandbox -p arara-download -p arara-collector -p arara-platform --all-targets -- -D warnings
       # O Ubuntu 24.04 bloqueia user namespaces sem privilégio por AppArmor;
       # liberando, o teste `namespaces` exercita o estágio 2 de verdade.
       - if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-      - run: cargo test -p arara-core -p arara-net -p arara-storage -p arara-privacy -p arara-shield -p arara-update -p arara-sandbox -p arara-download -p arara-collector
+      - run: cargo test -p arara-core -p arara-net -p arara-storage -p arara-privacy -p arara-shield -p arara-update -p arara-sandbox -p arara-download -p arara-collector -p arara-platform
 
   # Navegador completo (inclui o Servo): build, testes e captura de tela.
   browser:
@@ -75,6 +75,13 @@ jobs:
       - name: User namespaces (Linux)
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Licenças de terceiros: embutidas em arara://about/licencas (build.rs)
+      # e copiadas nos pacotes. Precisa vir antes do build.
+      - name: Avisos de licença (THIRD_PARTY_NOTICES)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then PY=python; else PY=python3; fi
+          $PY -I tools/third_party_notices.py --check
       - run: cargo build -p arara-app --release
       - run: cargo test -p arara-app --release
       - name: Teste de fumaça com captura

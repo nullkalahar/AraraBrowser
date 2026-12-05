@@ -58,11 +58,24 @@ impl Lang {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Nos testes, cada thread tem o seu idioma (os testes rodam em paralelo).
+    static TEST_LANG: std::cell::Cell<Option<Lang>> = const { std::cell::Cell::new(None) };
+}
+
 pub fn set(lang: Lang) {
+    #[cfg(test)]
+    TEST_LANG.with(|l| l.set(Some(lang)));
+    #[cfg(not(test))]
     CURRENT.store(lang as u8, Ordering::Relaxed);
 }
 
 pub fn current() -> Lang {
+    #[cfg(test)]
+    if let Some(lang) = TEST_LANG.with(|l| l.get()) {
+        return lang;
+    }
     match CURRENT.load(Ordering::Relaxed) {
         1 => Lang::En,
         _ => Lang::Pt,

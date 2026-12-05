@@ -1,0 +1,12 @@
+# Primeira execução: arara://welcome abre sozinha num perfil novo (--first-run
+# força mesmo com roteiro). Depois, as páginas de licenças e privacidade.
+# args: --first-run --profile e2e-boasvindas-@RUN@
+wait 4
+screenshot target/e2e/welcome.png
+navigate arara://about/licencas
+wait 2
+screenshot target/e2e/licencas.png
+navigate arara://about/privacidade
+wait 2
+screenshot target/e2e/privacidade.png
+quit

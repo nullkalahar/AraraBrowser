@@ -16,6 +16,10 @@ esac
 OUT=target/package
 NAME="arara-${VERSION}-linux-${ARCH}"
 
+# Avisos de licença (embutidos em arara://about/licencas e copiados no pacote).
+if [[ ! -s THIRD_PARTY_NOTICES ]]; then
+  python3 -I tools/third_party_notices.py
+fi
 if [[ "${1:-}" != "--skip-build" ]]; then
   cargo build --release -p arara-app
 fi
@@ -42,6 +46,8 @@ MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
 StartupWMClass=arara
 DESKTOP
   install -m 644 README.md "$root/share/doc/arara/README.md"
+  install -m 644 LICENSE "$root/share/doc/arara/LICENSE"
+  install -m 644 THIRD_PARTY_NOTICES "$root/share/doc/arara/THIRD_PARTY_NOTICES"
 }
 
 rm -rf "$OUT/$NAME" "$OUT/deb"

@@ -1289,6 +1289,36 @@ mod tests {
     }
 
     #[test]
+    fn localizes_ui_templates() {
+        crate::i18n::set(crate::i18n::Lang::Pt);
+        let html = localize(
+            r#"<b title="{{t:toolbar.back}}">{{TOKEN}}</b><script>x = {{j:toolbar.find_of}};</script>{{"#,
+        );
+        assert_eq!(
+            html,
+            r#"<b title="Voltar">{{TOKEN}}</b><script>x = " de ";</script>{{"#
+        );
+        // Toda a barra e os pop-ups ficam sem marcadores de texto.
+        for template in [TOOLBAR_HTML, POPUP_HTML] {
+            let out = localize(template);
+            assert!(!out.contains("{{t:") && !out.contains("{{j:"));
+            assert!(out.contains("{{TOKEN}}"));
+        }
+    }
+
+    #[test]
+    fn internal_pages_render_in_both_languages() {
+        for lang in [crate::i18n::Lang::En, crate::i18n::Lang::Pt] {
+            crate::i18n::set(lang);
+            let about = about_page("ok");
+            assert!(about.contains("arara://about/licencas") && about.contains("arara://about/privacidade"));
+            assert!(about.contains(&format!(r#"lang="{}""#, lang.html())));
+            assert!(firstrun::licenses_page().contains("Mozilla Public License"));
+            assert!(firstrun::privacy_page().contains("<h1>"));
+        }
+    }
+
+    #[test]
     fn token_compare() {
         assert!(constant_time_eq(b"abc", b"abc"));
         assert!(!constant_time_eq(b"abc", b"abd"));

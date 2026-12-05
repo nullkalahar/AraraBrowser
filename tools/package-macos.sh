@@ -13,6 +13,10 @@ OUT=target/package
 APP="$OUT/Arara.app"
 IDENTITY="${ARARA_SIGN_IDENTITY:--}"
 
+# Avisos de licença (embutidos em arara://about/licencas e copiados no pacote).
+if [[ ! -s THIRD_PARTY_NOTICES ]]; then
+  python3 -I tools/third_party_notices.py
+fi
 if [[ "${1:-}" != "--skip-build" ]]; then
   cargo build --release -p arara-app
 fi
@@ -20,6 +24,7 @@ fi
 rm -rf "$APP" "$OUT/Arara.dmg" "$OUT/icon.iconset"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$OUT/icon.iconset"
 cp target/release/arara "$APP/Contents/MacOS/arara"
+cp LICENSE THIRD_PARTY_NOTICES "$APP/Contents/Resources/"
 
 # Ícone (.icns) a partir do PNG gerado.
 python3 tools/make_icon.py "$OUT/icon-1024.png"
@@ -48,6 +53,26 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <!-- Navegador padrão: o macOS só oferece o app para http/https e HTML se
+       ele declarar os esquemas e os documentos (ADR 0017). -->
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>Web site URL</string>
+      <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
+      <key>LSHandlerRank</key><string>Default</string>
+    </dict>
+  </array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>HTML</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array><string>public.html</string><string>public.xhtml</string></array>
+    </dict>
+  </array>
 </dict>
 </plist>
 PLIST

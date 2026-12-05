@@ -1,0 +1,8 @@
+# Importação de um arquivo Bookmarks do Chrome (tests/pages/import/Bookmarks)
+# num perfil novo; run.sh confere o banco depois.
+# args: --profile e2e-importar-@RUN@ --import tests/pages/import/Bookmarks
+wait 3
+navigate arara://bookmarks/
+wait 2
+screenshot target/e2e/import-bookmarks.png
+quit

@@ -11,6 +11,9 @@ if [[ "${1:-}" != "--skip-build" ]]; then
   cargo build --release -p arara-app
 fi
 mkdir -p target/flatpak target/package
+if [[ ! -s THIRD_PARTY_NOTICES ]]; then
+  python3 -I tools/third_party_notices.py
+fi
 python3 tools/make_icon.py target/flatpak/arara-256.png 256
 python3 tools/make_icon.py target/flatpak/arara-512.png 512
 

@@ -95,3 +95,15 @@ li.download progress { width: 100%; height: 6px; }
 .inspect table.box th, .inspect table.box td, .inspect table.css th, .inspect table.css td { padding: 2px 10px; border-bottom: 1px solid #f0f1f4; text-align: left; vertical-align: top; }
 .inspect table.css td:first-child { color: #a4161a; white-space: nowrap; }
 .inspect table.css td:last-child { word-break: break-all; }
+/* Fase D: primeira execução, licenças, relatório de site. */
+main.welcome { max-width: 640px; }
+main.welcome .logo { margin-top: 8px; }
+.settings input[name="import_file"] { height: 30px; padding: 0 8px; border: 1px solid #c9ced6; border-radius: 6px; font: inherit; }
+section.settings form button, section.settings form { margin-top: 8px; }
+section.settings form button { height: 36px; padding: 0 20px; border-radius: 18px; border: 0; background: var(--accent-2); color: #fff; font: inherit; }
+pre.licenses { white-space: pre-wrap; word-break: break-word; font: 12px ui-monospace, Menlo, monospace; background: #f6f7f9; padding: 12px; border-radius: 8px; max-height: 70vh; overflow: auto; }
+form.settings dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
+form.settings dt { color: var(--muted); }
+form.settings dd { margin: 0; word-break: break-all; }
+form.settings dd pre { margin: 0; white-space: pre-wrap; font: 12px ui-monospace, Menlo, monospace; }
+ul.notice { list-style: none; }
