@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:">
+<title>Arara — navegador (beta)</title>
+<style>
+:root { --text:#1d2129; --muted:#5d6573; --accent:#d9342b; --accent-2:#1e5aa8; --bg:#f6f7f9; --card:#fff; --border:#e1e4ea; }
+* { box-sizing: border-box; }
+body { margin:0; font:16px -apple-system,"Segoe UI",system-ui,Arial,sans-serif; color:var(--text); background:var(--bg); line-height:1.5; }
+main { max-width: 860px; margin: 0 auto; padding: 48px 24px; }
+.logo { font-size: 52px; font-weight: 800; letter-spacing: -1px; margin: 0; }
+.logo span:nth-child(1) { color: var(--accent); }
+.logo span:nth-child(2) { color: #e0a100; }
+.logo span:nth-child(3) { color: var(--accent-2); }
+.tag { display:inline-block; background:#fff4d6; color:#7a5300; border-radius:6px; padding:2px 8px; font-size:13px; font-weight:600; margin-left:8px; vertical-align:middle; }
+.lead { font-size: 20px; color: var(--muted); margin: 8px 0 32px; }
+.main-dl { display:inline-block; background:var(--accent-2); color:#fff; border-radius:12px; padding:14px 26px; font-size:18px; font-weight:600; text-decoration:none; }
+.main-dl:hover { filter:brightness(1.08); }
+.grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin: 32px 0; }
+.card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:18px; }
+.card h3 { margin:0 0 8px; }
+.card a { color: var(--accent-2); }
+code, .sha { font: 12px ui-monospace, Menlo, Consolas, monospace; }
+.sha { word-break: break-all; color: var(--muted); display:block; margin-top:6px; }
+h2 { margin-top: 40px; }
+.note { background:#fff; border-left:4px solid #e0a100; padding:12px 16px; border-radius:6px; }
+footer { color: var(--muted); font-size: 13px; margin-top: 48px; }
+</style>
+</head>
+<body>
+<main>
+  <h1 class="logo"><span>A</span><span>ra</span><span>ra</span><span class="tag">beta</span></h1>
+  <p class="lead">Navegador escrito em Rust sobre o motor Servo. Bloqueia anúncios e rastreadores por padrão, isola cada site no seu processo e não coleta dados sem você pedir.</p>
+
+  <a id="principal" class="main-dl" href="#downloads">Baixar o Arara {{VERSION}}</a>
+  <p id="detectado" style="color:var(--muted);font-size:14px"></p>
+
+  <div class="note"><b>É uma beta.</b> Muitos sites funcionam, mas nem todos: o motor Servo ainda está amadurecendo. Vídeo e áudio ainda não funcionam (<a href="#falhas">veja as falhas conhecidas</a>). Use junto com outro navegador por enquanto.</div>
+
+  <h2 id="downloads">Downloads — versão {{VERSION}}</h2>
+  <div class="grid">
+    <div class="card" data-os="mac">
+      <h3>macOS (Apple Silicon)</h3>
+      <a href="{{BASE}}/{{MAC_DMG}}">{{MAC_DMG}}</a>
+      <span class="sha">SHA-256 {{MAC_DMG_SHA}}</span>
+      <p style="font-size:14px">Primeira abertura: o pacote ainda não é notarizado pela Apple. Arraste para Aplicativos, clique com o botão direito em <b>Arara</b> › <b>Abrir</b> › <b>Abrir</b>.</p>
+    </div>
+    <div class="card" data-os="win">
+      <h3>Windows 10/11 (x64)</h3>
+      <a href="{{BASE}}/{{WIN_ZIP}}">{{WIN_ZIP}}</a>
+      <span class="sha">SHA-256 {{WIN_ZIP_SHA}}</span>
+      <p style="font-size:14px">Descompacte numa pasta sua e abra <code>arara.exe</code>. Sem assinatura de código ainda: no aviso do SmartScreen, clique em <b>Mais informações</b> › <b>Executar assim mesmo</b>.</p>
+    </div>
+    <div class="card" data-os="linux">
+      <h3>Linux (x86_64)</h3>
+      <a href="{{BASE}}/{{LINUX_DEB}}">{{LINUX_DEB}}</a>
+      <span class="sha">SHA-256 {{LINUX_DEB_SHA}}</span>
+      <a href="{{BASE}}/{{LINUX_TGZ}}">{{LINUX_TGZ}}</a> (portátil, com atualização automática)
+      <span class="sha">SHA-256 {{LINUX_TGZ_SHA}}</span>
+    </div>
+  </div>
+  <p style="font-size:14px">Confira o arquivo baixado: <code>shasum -a 256 &lt;arquivo&gt;</code> (macOS/Linux) ou <code>Get-FileHash &lt;arquivo&gt;</code> (Windows). Lista completa: <a href="{{BASE}}/SHA256SUMS">SHA256SUMS</a>.</p>
+
+  <h2>O que ele faz</h2>
+  <ul>
+    <li><b>AraraShield:</b> bloqueia anúncios, rastreadores, sites de apostas e conteúdo adulto (cada categoria liga e desliga).</li>
+    <li><b>Um processo por site</b> e sandbox do sistema: uma página travada ou maliciosa não alcança as outras.</li>
+    <li><b>Atualização automática assinada:</b> instala sozinha ao fechar, só se a assinatura conferir.</li>
+    <li>Abas, histórico, favoritos, downloads, janela privativa, perfis e inspetor (F12).</li>
+  </ul>
+
+  <h2 id="falhas">Falhas conhecidas desta beta</h2>
+  <ul>
+    <li>Vídeo e áudio não tocam (YouTube, Netflix e afins).</li>
+    <li>Cerca de 1 em cada 10 sites populares abre com defeito ou em branco.</li>
+    <li>Sem extensões, sincronização ou gerenciador de senhas.</li>
+    <li>Windows: o isolamento dos processos de página é mais fraco que no macOS e no Linux.</li>
+    <li>Pacotes sem assinatura de código da Apple e da Microsoft (por isso os avisos na primeira abertura).</li>
+  </ul>
+
+  <h2>Privacidade</h2>
+  <p>O Arara não tem telemetria. Fora da sua navegação, ele só se conecta para verificar atualizações e atualizar as listas de bloqueio. Relatórios de travamento só são enviados se você ligar a opção, e sem endereços pessoais. Detalhes na política de privacidade incluída no navegador (<code>arara://about</code>).</p>
+
+  <footer>Arara {{VERSION}} · código sob a licença MPL-2.0 · motor <a href="https://servo.org">Servo</a> · relatar falha de segurança: veja SECURITY.md no repositório.</footer>
+</main>
+<script>
+// Destaca o pacote do sistema de quem visita (sem enviar nada a lugar nenhum).
+(function () {
+  var ua = navigator.userAgent, os = /Windows/.test(ua) ? "win" : /Mac/.test(ua) ? "mac" : /Linux/.test(ua) ? "linux" : null;
+  if (!os) return;
+  var card = document.querySelector('[data-os="' + os + '"]');
+  var link = card && card.querySelector("a");
+  if (!link) return;
+  card.style.borderColor = "#1e5aa8";
+  var main = document.getElementById("principal");
+  main.href = link.href;
+  document.getElementById("detectado").textContent = "Para " + card.querySelector("h3").textContent + ". Outros sistemas abaixo.";
+})();
+</script>
+</body>
+</html>

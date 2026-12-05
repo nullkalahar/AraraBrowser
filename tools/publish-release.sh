@@ -6,14 +6,21 @@
 #
 #   tag           v0.9.0  (o rascunho do GitHub Release com esse nome)
 #   chave-privada arquivo gerado por `arara-update-tool keygen`
-#   destino-ssh   arara-brain:/srv/arara/updates
-#   url-base      https://navegador.exemplo/updates
+#   destino-ssh   arara-brain:/srv/arara
+#   url-base      https://navegador.exemplo
+#
+# No servidor (o Caddy serve site/ na raiz e updates/ em /updates/):
+#   updates/<canal>/manifest.json(.sig)      manifesto assinado
+#   updates/<canal>/<versão>/*.tar.gz        pacotes da atualização automática
+#   site/downloads/<versão>/*                todos os pacotes e SHA256SUMS
+#   site/index.html                          página de download
 #
 # Passos:
 #   1. baixa o rascunho e confere os SHA-256;
-#   2. monta e assina o manifesto (canal beta, válido por 45 dias);
+#   2. monta e assina o manifesto (canal beta, válido por 45 dias) e gera a
+#      página de download;
 #   3. confere a assinatura com a chave embutida no próprio Arara;
-#   4. pede confirmação, envia os pacotes e troca o manifesto de uma vez;
+#   4. pede confirmação, envia os pacotes, troca o manifesto e a página;
 #   5. publica o rascunho no GitHub.
 # O manifesto expira: rode de novo com a mesma tag antes de 45 dias se não
 # houver lançamento novo (o passo 4 só troca o manifesto).
@@ -56,7 +63,7 @@ done
 echo "== manifesto"
 cargo build -q --release -p arara-update --bin arara-update-tool
 TOOL=target/release/arara-update-tool
-URL="$BASE/$CHANNEL/$VERSION"
+URL="$BASE/updates/$CHANNEL/$VERSION"
 "$TOOL" manifest "$VERSION" "$CHANNEL" "$DAYS" \
   "macos-aarch64=$URL/$MAC@$WORK/$MAC" \
   "linux-x86_64=$URL/$LINUX@$WORK/$LINUX" \
@@ -65,29 +72,36 @@ URL="$BASE/$CHANNEL/$VERSION"
 # Mesma verificação que o navegador faz, com as chaves embutidas nele.
 "$TOOL" verify "$WORK/manifest.json"
 cat "$WORK/manifest.json"
+python3 -I tools/build-site.py "$WORK" "$VERSION" "$BASE/downloads/$VERSION" "$WORK/index.html"
 
 HOST=${DEST%%:*} DIR=${DEST#*:}
 echo
-echo "Publicar $TAG no canal $CHANNEL em $DEST e no GitHub? [s/N]"
+echo "Publicar $TAG no canal $CHANNEL em $DEST (atualização, downloads e página) e no GitHub? [s/N]"
 read -r answer
 [ "$answer" = "s" ] || { echo "nada foi publicado"; exit 1; }
 
 echo "== enviando pacotes"
-ssh "$HOST" "mkdir -p '$DIR/$CHANNEL/$VERSION'"
-rsync -a --checksum "$WORK/$MAC" "$WORK/$LINUX" "$WORK/$WIN" "$DEST/$CHANNEL/$VERSION/"
+UPD="$DIR/updates/$CHANNEL"
+ssh "$HOST" "mkdir -p '$UPD/$VERSION' '$DIR/site/downloads/$VERSION'"
+rsync -a --checksum "$WORK/$MAC" "$WORK/$LINUX" "$WORK/$WIN" "$HOST:$UPD/$VERSION/"
+(cd "$WORK" && rsync -a --checksum $(awk '{print $2}' SHA256SUMS | sed 's/^\*//') SHA256SUMS \
+  "$HOST:$DIR/site/downloads/$VERSION/")
 # Manifesto e assinatura sobem com nome provisório e são trocados em seguida
 # (`mv`, atômico cada um). Um cliente que ler bem no meio só vê a assinatura
 # não bater, não instala nada e tenta de novo na próxima verificação.
-rsync -a "$WORK/manifest.json" "$DEST/$CHANNEL/manifest.json.novo"
-rsync -a "$WORK/manifest.json.sig" "$DEST/$CHANNEL/manifest.json.sig.novo"
-ssh "$HOST" "cd '$DIR/$CHANNEL' && mv -f manifest.json.sig.novo manifest.json.sig && mv -f manifest.json.novo manifest.json"
+rsync -a "$WORK/manifest.json" "$HOST:$UPD/manifest.json.novo"
+rsync -a "$WORK/manifest.json.sig" "$HOST:$UPD/manifest.json.sig.novo"
+rsync -a "$WORK/index.html" "$HOST:$DIR/site/index.html.novo"
+ssh "$HOST" "cd '$UPD' && mv -f manifest.json.sig.novo manifest.json.sig && mv -f manifest.json.novo manifest.json && mv -f '$DIR/site/index.html.novo' '$DIR/site/index.html'"
 
 echo "== conferindo pela internet"
-curl -fsS "$BASE/$CHANNEL/manifest.json" -o "$WORK/publicado.json"
-curl -fsS "$BASE/$CHANNEL/manifest.json.sig" -o "$WORK/publicado.json.sig"
+curl -fsS "$BASE/updates/$CHANNEL/manifest.json" -o "$WORK/publicado.json"
+curl -fsS "$BASE/updates/$CHANNEL/manifest.json.sig" -o "$WORK/publicado.json.sig"
 cmp "$WORK/publicado.json" "$WORK/manifest.json"
 "$TOOL" verify "$WORK/publicado.json"
 curl -fsSI "$URL/$MAC" >/dev/null
+curl -fsSI "$BASE/downloads/$VERSION/SHA256SUMS" >/dev/null
+curl -fsS "$BASE/" | grep -q "$VERSION"
 
 if gh release view "$TAG" --json isDraft --jq .isDraft | grep -q true; then
   gh release edit "$TAG" --draft=false

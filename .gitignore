@@ -4,3 +4,5 @@
 .DS_Store
 *.swp
 /.profiles/
+# Pastas de build extras (ex.: target-media/ de outra sessão)
+/target-*/

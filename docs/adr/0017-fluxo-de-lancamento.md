@@ -29,8 +29,14 @@ chave Ed25519 embutida no binário; o servidor é o `arara-collector`
   assina o manifesto (válido por 45 dias), confere com as chaves embutidas,
   pede confirmação, envia os pacotes ao servidor e troca o manifesto, confere
   pela internet e publica o rascunho.
-- **Layout no servidor:** `/srv/arara/updates/<canal>/manifest.json(.sig)` e
-  `/srv/arara/updates/<canal>/<versão>/<pacote>`.
+- **Layout no servidor** (`/srv/arara`; o Caddy serve `site/` na raiz e
+  `updates/` em `/updates/`): `updates/<canal>/manifest.json(.sig)`,
+  `updates/<canal>/<versão>/<pacote>.tar.gz`, `site/downloads/<versão>/*`
+  (todos os pacotes e `SHA256SUMS`) e `site/index.html`. O repositório é
+  privado, então os arquivos do GitHub Release não servem para o público.
+- **Página de download** gerada a cada lançamento por `tools/build-site.py`
+  a partir de `packaging/site/index.html` e do `SHA256SUMS`; falha se faltar
+  pacote. Destaca o pacote do sistema de quem visita, sem enviar nada.
 - macOS só Apple Silicon (o runner é arm64); Intel fica fora da beta.
 
 ## Antes do primeiro lançamento
