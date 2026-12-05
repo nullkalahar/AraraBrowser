@@ -1,0 +1,123 @@
+name: Lançamento
+
+# Uma tag `vX.Y.Z` (igual à versão do Cargo.toml) gera os pacotes dos três
+# sistemas e um *rascunho* de GitHub Release com eles e os SHA-256.
+# A assinatura do manifesto e a publicação no servidor NÃO acontecem aqui:
+# a chave de lançamento fica fora do CI (tools/publish-release.sh, ADR 0017).
+#
+# Variáveis do repositório (Settings › Variables), obrigatórias:
+#   ARARA_UPDATE_URL  https://…/updates/beta/manifest.json
+#   ARARA_CRASH_URL   https://…/v1/crash
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  ARARA_CHANNEL: beta
+  ARARA_COMMIT: ${{ github.sha }}
+  ARARA_RELEASE_UPDATE_URL: ${{ vars.ARARA_UPDATE_URL }}
+  ARARA_RELEASE_CRASH_URL: ${{ vars.ARARA_CRASH_URL }}
+
+jobs:
+  check:
+    name: Conferir tag e configuração
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag = versão do Cargo.toml; URLs de produção definidas
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::a tag ${GITHUB_REF_NAME} não bate com a versão ${version} do Cargo.toml"; exit 1
+          fi
+          # A chave de desenvolvimento tem a privada num computador de trabalho:
+          # nenhum lançamento pode confiar nela (troque release-key.pub, ADR 0017).
+          if grep -q d85fa49f5c74335413c64c38f482da6d243e0afbfe2aee3257fd2499536465ee crates/arara-update/release-key.pub; then
+            echo "::error::release-key.pub ainda é a chave de desenvolvimento"; exit 1
+          fi
+          case "$ARARA_RELEASE_UPDATE_URL" in https://*) ;; *)
+            echo "::error::defina a variável ARARA_UPDATE_URL (https) no repositório"; exit 1;; esac
+          case "$ARARA_RELEASE_CRASH_URL" in https://*) ;; *)
+            echo "::error::defina a variável ARARA_CRASH_URL (https) no repositório"; exit 1;; esac
+
+  build:
+    name: Pacotes (${{ matrix.os }})
+    needs: check
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: servo
+      - name: Dependências de sistema (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libxkbcommon-dev libxkbcommon-x11-0 libxcursor-dev libxrandr-dev \
+            libxi-dev libegl1-mesa-dev libgl1-mesa-dri libfontconfig1-dev libfreetype6-dev \
+            libharfbuzz-dev clang libclang-dev
+          echo "LIBCLANG_PATH=$(dirname "$(readlink -f "$(command -v clang)")")/../lib" >> "$GITHUB_ENV"
+      - name: Bindgen com a STL do Visual Studio (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "BINDGEN_EXTRA_CLANG_ARGS=-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> "$GITHUB_ENV"
+      - run: cargo build -p arara-app --release
+      - name: Versão embutida
+        shell: bash
+        run: |
+          out=$(./target/release/arara --version)
+          echo "$out"
+          echo "$out" | grep -q "(beta, ${GITHUB_SHA:0:12})"
+      - name: Pacote (Linux)
+        if: runner.os == 'Linux'
+        run: tools/package-linux.sh --skip-build
+      - name: Pacote (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          tools/package-macos.sh --skip-build
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          mv target/package/Arara.dmg "target/package/Arara-${version}-macos-aarch64.dmg"
+      - name: Pacote (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tools/package-windows.ps1 -SkipBuild
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lancamento-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            target/package/*.tar.gz
+            target/package/*.deb
+            target/package/*.dmg
+            target/package/*.zip
+
+  release:
+    name: Rascunho do lançamento
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: SHA-256 e rascunho
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+          notes=$(awk -v v="## ${GITHUB_REF_NAME#v}" '$0 ~ "^## " {p = index($0, v) == 1} p' ../CHANGELOG.md)
+          [ -n "$notes" ] || notes="Arara ${GITHUB_REF_NAME} (beta)."
+          gh release create "$GITHUB_REF_NAME" --draft --prerelease \
+            --title "Arara ${GITHUB_REF_NAME#v} (beta)" --notes "$notes" ./*

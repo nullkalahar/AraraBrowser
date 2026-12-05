@@ -122,8 +122,33 @@ pub fn compare_versions(a: &str, b: &str) -> Option<Ordering> {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Greater,
         (Some(_), None) => Ordering::Less,
-        (Some(x), Some(y)) => x.cmp(y),
+        (Some(x), Some(y)) => compare_prerelease(x, y),
     }))
+}
+
+/// Pré-lançamento como no SemVer: identificadores separados por ponto;
+/// numéricos comparam como números e vêm antes dos alfanuméricos.
+fn compare_prerelease(a: &str, b: &str) -> Ordering {
+    let mut xs = a.split('.');
+    let mut ys = b.split('.');
+    loop {
+        match (xs.next(), ys.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) => {
+                let ord = match (x.parse::<u64>(), y.parse::<u64>()) {
+                    (Ok(m), Ok(n)) => m.cmp(&n),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => x.cmp(y),
+                };
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            },
+        }
+    }
 }
 
 /// Verifica a assinatura (hex) dos bytes do manifesto com as chaves dadas.
@@ -399,6 +424,11 @@ mod tests {
         assert_eq!(compare_versions("1.10.0", "1.9.0"), Some(Greater));
         assert_eq!(compare_versions("1.0", "1.0.0"), None);
         assert_eq!(compare_versions("1.0.0.0", "1.0.0"), None);
+        // Pré-lançamento: números como números, antes dos alfanuméricos.
+        assert_eq!(compare_versions("1.0.0-beta.10", "1.0.0-beta.2"), Some(Greater));
+        assert_eq!(compare_versions("1.0.0-alpha", "1.0.0-alpha.1"), Some(Less));
+        assert_eq!(compare_versions("1.0.0-1", "1.0.0-alpha"), Some(Less));
+        assert_eq!(compare_versions("1.0.0-rc.1", "1.0.0-beta.9"), Some(Greater));
     }
 
     #[test]

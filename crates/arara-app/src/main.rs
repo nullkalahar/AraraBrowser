@@ -488,7 +488,17 @@ fn main() {
     let mut raw = std::env::args().skip(1);
     if let Some(first) = raw.next() {
         if first == "--version" {
-            println!("arara {}", env!("CARGO_PKG_VERSION"));
+            // A versão é uma palavra solta: o instalador procura por ela.
+            let commit: String = option_env!("ARARA_COMMIT")
+                .unwrap_or("local")
+                .chars()
+                .take(12)
+                .collect();
+            println!(
+                "arara {} ({}, {commit})",
+                env!("CARGO_PKG_VERSION"),
+                updates::CHANNEL
+            );
             return;
         }
         if first == "--apply-update" {

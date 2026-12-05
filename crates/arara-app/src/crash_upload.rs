@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use arara_core::CrashStore;
 
-/// Endereço oficial. Fica vazio até existir o servidor.
-pub const RELEASE_CRASH_URL: Option<&str> = None;
+/// Endereço oficial, definido no build de lançamento (`release.yml`,
+/// variável `ARARA_RELEASE_CRASH_URL`).
+pub const RELEASE_CRASH_URL: Option<&str> = option_env!("ARARA_RELEASE_CRASH_URL");
 /// Relatórios por inicialização (evita rajadas depois de muitos travamentos).
 const MAX_PER_RUN: usize = 10;
 
@@ -34,7 +35,7 @@ pub fn upload_url() -> Option<String> {
     std::env::var("ARARA_CRASH_URL")
         .ok()
         .filter(|u| !u.is_empty())
-        .or(RELEASE_CRASH_URL.map(String::from))
+        .or(RELEASE_CRASH_URL.filter(|u| !u.is_empty()).map(String::from))
 }
 
 /// Só HTTPS; HTTP apenas para um servidor local (testes).

@@ -21,3 +21,4 @@ Um ADR aceito não é editado: se a decisão mudar, escreva outro que o substitu
 | [0014](0014-instalacao-silenciosa.md) | Instalação silenciosa das atualizações | Aceito |
 | [0015](0015-webdriver.md) | WebDriver para automação | Aceito |
 | [0016](0016-inspetor-embutido.md) | Inspetor embutido (F12) | Aceito |
+| [0017](0017-fluxo-de-lancamento.md) | Fluxo de lançamento da beta | Aceito |

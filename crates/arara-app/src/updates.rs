@@ -11,9 +11,15 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use arara_update::StagedUpdate;
 
-/// Endereço oficial do manifesto. Fica vazio até existir o servidor de lançamentos.
-pub const RELEASE_MANIFEST_URL: Option<&str> = None;
-pub const CHANNEL: &str = "stable";
+/// Endereço oficial do manifesto, definido no build de lançamento
+/// (`release.yml`, variável `ARARA_RELEASE_UPDATE_URL`). Builds locais saem
+/// sem ele: o atualizador fica desligado.
+pub const RELEASE_MANIFEST_URL: Option<&str> = option_env!("ARARA_RELEASE_UPDATE_URL");
+/// Canal deste build (`ARARA_CHANNEL`); até a 1.0 todo lançamento é beta.
+pub const CHANNEL: &str = match option_env!("ARARA_CHANNEL") {
+    Some(c) => c,
+    None => "beta",
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum UpdateStatus {
@@ -40,7 +46,7 @@ pub fn manifest_url() -> Option<String> {
     std::env::var("ARARA_UPDATE_URL")
         .ok()
         .filter(|u| !u.is_empty())
-        .or(RELEASE_MANIFEST_URL.map(String::from))
+        .or(RELEASE_MANIFEST_URL.filter(|u| !u.is_empty()).map(String::from))
 }
 
 /// Inicia a verificação numa thread. Não faz nada sem endereço configurado.
