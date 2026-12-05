@@ -65,5 +65,12 @@ Remove-Item -Force $msix -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -ne 0) { throw "makeappx falhou" }
 & $signtool sign /fd SHA256 /f $pfx /p $password /tr http://timestamp.digicert.com /td SHA256 $msix
 if ($LASTEXITCODE -ne 0) { throw "falha ao assinar o MSIX" }
+# Com o certificado autoassinado de teste a cadeia não é confiável no runner:
+# a verificação só avisa. Com certificado real, falhar aqui é erro.
 & $signtool verify /pa $msix | Out-Null
+if ($LASTEXITCODE -ne 0) {
+  if ($env:ARARA_SIGN_PFX -or $env:ARARA_SIGN_PFX_BASE64) { throw "assinatura do MSIX não verifica" }
+  Write-Host "AVISO: assinatura de teste não confiável neste Windows (esperado sem certificado real)"
+  $global:LASTEXITCODE = 0
+}
 Write-Host "Pacote: $msix (Publisher: $publisher)"
