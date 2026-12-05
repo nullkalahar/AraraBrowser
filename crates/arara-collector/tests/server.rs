@@ -8,10 +8,7 @@ fn start(data: &std::path::Path, updates: &std::path::Path) -> String {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let addr = listener.local_addr().unwrap();
-    let collector = Collector::new(Config {
-        data_dir: data.into(),
-        updates_dir: Some(updates.into()),
-    });
+    let collector = Collector::new(Config::new(data.into(), Some(updates.into())));
     std::thread::spawn(move || {
         rt.block_on(async move {
             let _ = serve(listener, collector).await;

@@ -10,7 +10,10 @@
 //!   confiável, só disponível.
 //! - `GET /healthz`.
 //!
-//! TLS fica com um proxy reverso (Caddy, nginx) na frente.
+//! TLS fica com um proxy reverso (Caddy, nginx) na frente. Com
+//! `behind_proxy`, o IP do limite de taxa vem do último `X-Forwarded-For`,
+//! aceito só em conexões vindas da própria máquina (o proxy). Há também um
+//! teto diário de relatórios para todos juntos, para o disco não encher.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -27,17 +30,47 @@ use hyper::{Method, Request, Response, StatusCode};
 pub const MAX_REPORT_BYTES: usize = 256 * 1024;
 pub const RATE_LIMIT: usize = 30;
 pub const RATE_WINDOW: Duration = Duration::from_secs(3600);
+/// Teto diário padrão de relatórios gravados (todos os remetentes).
+pub const DEFAULT_MAX_PER_DAY: u64 = 5000;
 
 #[derive(Clone, Debug)]
 pub struct Config {
     pub data_dir: PathBuf,
     pub updates_dir: Option<PathBuf>,
+    /// Atrás de um proxy reverso na mesma máquina.
+    pub behind_proxy: bool,
+    pub max_per_day: u64,
+}
+
+impl Config {
+    pub fn new(data_dir: PathBuf, updates_dir: Option<PathBuf>) -> Self {
+        Config {
+            data_dir,
+            updates_dir,
+            behind_proxy: false,
+            max_per_day: DEFAULT_MAX_PER_DAY,
+        }
+    }
 }
 
 pub struct Collector {
     config: Config,
     recent: Mutex<HashMap<IpAddr, Vec<Instant>>>,
     counter: AtomicU64,
+    /// Dia (`AAAA-MM-DD`) e relatórios gravados nele.
+    today: Mutex<(String, u64)>,
+}
+
+/// IP de quem enviou. Só confia no `X-Forwarded-For` se a conexão vem da
+/// própria máquina (o proxy); usa a última entrada, que é a que o proxy pôs.
+pub fn client_ip(peer: IpAddr, forwarded_for: Option<&str>, behind_proxy: bool) -> IpAddr {
+    if !behind_proxy || !peer.is_loopback() {
+        return peer;
+    }
+    forwarded_for
+        .and_then(|h| h.rsplit(',').next())
+        .and_then(|ip| ip.trim().parse().ok())
+        .unwrap_or(peer)
 }
 
 type Reply = Response<Full<Bytes>>;
@@ -58,7 +91,23 @@ impl Collector {
             config,
             recent: Mutex::new(HashMap::new()),
             counter: AtomicU64::new(0),
+            today: Mutex::new((String::new(), 0)),
         })
+    }
+
+    /// Conta um relatório no teto diário; `false` se o dia já encheu.
+    fn within_daily_cap(&self, day: &str) -> bool {
+        let Ok(mut today) = self.today.lock() else {
+            return false;
+        };
+        if today.0 != day {
+            *today = (day.to_owned(), 0);
+        }
+        if today.1 >= self.config.max_per_day {
+            return false;
+        }
+        today.1 += 1;
+        true
     }
 
     /// Registra um envio de `ip`; `false` se passou do limite.
@@ -81,6 +130,8 @@ impl Collector {
     pub async fn handle(self: Arc<Self>, req: Request<Incoming>, peer: IpAddr) -> Result<Reply, Infallible> {
         let path = req.uri().path().to_owned();
         let method = req.method().clone();
+        let forwarded = req.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok());
+        let peer = client_ip(peer, forwarded, self.config.behind_proxy);
         let response = match (&method, path.as_str()) {
             (&Method::GET, "/healthz") => reply(StatusCode::OK, "ok"),
             (&Method::POST, "/v1/crash") => self.crash(req, peer).await,
@@ -106,7 +157,12 @@ impl Collector {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let dir = self.config.data_dir.join("crashes").join(day(now));
+        let today = day(now);
+        if !self.within_daily_cap(&today) {
+            tracing::warn!("teto diário de relatórios atingido");
+            return reply(StatusCode::SERVICE_UNAVAILABLE, "tente amanhã");
+        }
+        let dir = self.config.data_dir.join("crashes").join(&today);
         let n = self.counter.fetch_add(1, Ordering::Relaxed);
         let file = dir.join(format!("{now}-{}-{n}.json", std::process::id()));
         // Regrava a partir do tipo: campos desconhecidos não chegam ao disco.
@@ -211,6 +267,31 @@ mod tests {
         assert_eq!(day(0), "1970-01-01");
         assert_eq!(day(951_782_400), "2000-02-29");
         assert_eq!(day(1_796_342_400), "2026-12-04");
+    }
+
+    #[test]
+    fn forwarded_ip_only_from_local_proxy() {
+        let local: IpAddr = "127.0.0.1".parse().unwrap();
+        let remote: IpAddr = "203.0.113.9".parse().unwrap();
+        let client: IpAddr = "198.51.100.7".parse().unwrap();
+        // Atrás do proxy: a última entrada (posta pelo proxy) vale.
+        assert_eq!(client_ip(local, Some("10.0.0.1, 198.51.100.7"), true), client);
+        // Conexão de fora não escolhe o próprio IP.
+        assert_eq!(client_ip(remote, Some("198.51.100.7"), true), remote);
+        // Sem proxy configurado, o cabeçalho é ignorado.
+        assert_eq!(client_ip(local, Some("198.51.100.7"), false), local);
+        assert_eq!(client_ip(local, Some("lixo"), true), local);
+    }
+
+    #[test]
+    fn daily_cap_resets_each_day() {
+        let mut config = Config::new(PathBuf::from("/nao-usado"), None);
+        config.max_per_day = 2;
+        let c = Collector::new(config);
+        assert!(c.within_daily_cap("2026-12-05"));
+        assert!(c.within_daily_cap("2026-12-05"));
+        assert!(!c.within_daily_cap("2026-12-05"));
+        assert!(c.within_daily_cap("2026-12-06"));
     }
 
     #[test]

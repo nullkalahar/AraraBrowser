@@ -47,3 +47,12 @@ publicá-los e onde receber relatórios.
   desenvolvimento).
 - Minidumps nativos (hoje só panics do Rust e travamentos de processo de
   conteúdo informados pelo Servo).
+
+## Adendo (05/12/2026): atrás do Caddy
+- Atrás de um proxy reverso todas as conexões chegam de `127.0.0.1`, e o
+  limite de 30 relatórios por hora valeria para todos os usuários juntos.
+  Com `--behind-proxy`, o IP do limite vem da última entrada do
+  `X-Forwarded-For`, aceito só em conexões da própria máquina. Uma conexão
+  de fora não consegue escolher o próprio IP.
+- Teto diário para todos os remetentes (`--max-per-day`, padrão 5000; acima
+  disso, 503) para o disco não encher com muitos IPs diferentes.
