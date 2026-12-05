@@ -23,3 +23,7 @@ Um ADR aceito não é editado: se a decisão mudar, escreva outro que o substitu
 | [0016](0016-inspetor-embutido.md) | Inspetor embutido (F12) | Aceito |
 | [0017](0017-fluxo-de-lancamento.md) | Fluxo de lançamento da beta | Aceito |
 | [0018](0018-isolamento-das-paginas-internas.md) | Isolamento das páginas internas | Aceito |
+| [0019](0019-navegador-padrao-e-instancia-unica.md) | Navegador padrão e instância única por perfil | Aceito |
+| [0020](0020-catalogo-de-textos.md) | Catálogo de textos pt-BR e inglês | Aceito |
+| [0021](0021-primeira-execucao-e-importacao.md) | Primeira execução e importação de favoritos | Aceito |
+| [0022](0022-licencas-privacidade-e-relatorio-de-site.md) | Licenças, privacidade e relatório "Site não funciona" | Aceito |

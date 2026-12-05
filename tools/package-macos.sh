@@ -54,7 +54,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <!-- Navegador padrão: o macOS só oferece o app para http/https e HTML se
-       ele declarar os esquemas e os documentos (ADR 0017). -->
+       ele declarar os esquemas e os documentos (ADR 0019). -->
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
