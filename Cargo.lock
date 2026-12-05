@@ -353,6 +353,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+ "url",
 ]
 
 [[package]]
@@ -403,6 +404,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "arara-platform"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "objc2 0.6.5",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "arara-privacy"
 version = "0.1.0"
 dependencies = [
@@ -438,6 +450,7 @@ name = "arara-storage"
 version = "0.1.0"
 dependencies = [
  "rusqlite",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "url",

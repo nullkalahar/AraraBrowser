@@ -4,6 +4,10 @@
 //!   `arara_core::CrashReport`, até 256 KB) e grava em
 //!   `<dados>/crashes/<AAAA-MM-DD>/<hora>-<n>.json`. O IP do remetente não é
 //!   gravado: fica só na memória, para limitar a taxa (30 por hora).
+//! - `POST /v1/compat`: recebe um relatório "Site não funciona" (JSON no
+//!   formato de `arara_core::CompatReport`, até 64 KB), limpa de novo
+//!   (`CompatReport::sanitize`) e grava em `<dados>/compat/<AAAA-MM-DD>/`.
+//!   Mesmo limite de taxa, compartilhado com os relatórios de travamento.
 //! - `GET /updates/<arquivo>`: serve manifestos e pacotes de atualização de
 //!   uma pasta (gerados por `arara-update-tool`). O navegador verifica a
 //!   assinatura Ed25519 e o SHA-256, então este servidor não precisa ser
@@ -28,6 +32,7 @@ use hyper::body::{Bytes, Incoming};
 use hyper::{Method, Request, Response, StatusCode};
 
 pub const MAX_REPORT_BYTES: usize = 256 * 1024;
+pub const MAX_COMPAT_BYTES: usize = 64 * 1024;
 pub const RATE_LIMIT: usize = 30;
 pub const RATE_WINDOW: Duration = Duration::from_secs(3600);
 /// Teto diário padrão de relatórios gravados (todos os remetentes).
@@ -135,6 +140,7 @@ impl Collector {
         let response = match (&method, path.as_str()) {
             (&Method::GET, "/healthz") => reply(StatusCode::OK, "ok"),
             (&Method::POST, "/v1/crash") => self.crash(req, peer).await,
+            (&Method::POST, "/v1/compat") => self.compat(req, peer).await,
             (&Method::GET | &Method::HEAD, p) if p.starts_with("/updates/") => self.update_file(p).await,
             _ => reply(StatusCode::NOT_FOUND, "não encontrado"),
         };
@@ -154,22 +160,46 @@ impl Collector {
             Ok(r) => r,
             Err(e) => return reply(StatusCode::BAD_REQUEST, format!("relatório inválido: {e}")),
         };
+        // Regrava a partir do tipo: campos desconhecidos não chegam ao disco.
+        self.store("crashes", serde_json::to_vec_pretty(&report)).await
+    }
+
+    async fn compat(&self, req: Request<Incoming>, peer: IpAddr) -> Reply {
+        if !self.allow(peer) {
+            return reply(StatusCode::TOO_MANY_REQUESTS, "limite de envios atingido");
+        }
+        let body = match Limited::new(req.into_body(), MAX_COMPAT_BYTES).collect().await {
+            Ok(b) => b.to_bytes(),
+            Err(_) => return reply(StatusCode::PAYLOAD_TOO_LARGE, "relatório grande demais"),
+        };
+        let mut report: arara_core::CompatReport = match serde_json::from_slice(&body) {
+            Ok(r) => r,
+            Err(e) => return reply(StatusCode::BAD_REQUEST, format!("relatório inválido: {e}")),
+        };
+        // O cliente já limpa; o servidor não confia nisso.
+        if !report.sanitize() {
+            return reply(StatusCode::BAD_REQUEST, "página inválida");
+        }
+        self.store("compat", serde_json::to_vec_pretty(&report)).await
+    }
+
+    /// Grava um relatório em `<dados>/<tipo>/<dia>/`.
+    async fn store(&self, kind: &str, data: serde_json::Result<Vec<u8>>) -> Reply {
+        let Ok(data) = data else {
+            return reply(StatusCode::INTERNAL_SERVER_ERROR, "erro interno");
+        };
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let today = day(now);
+        // Teto diário único para travamentos e compatibilidade juntos.
         if !self.within_daily_cap(&today) {
             tracing::warn!("teto diário de relatórios atingido");
             return reply(StatusCode::SERVICE_UNAVAILABLE, "tente amanhã");
         }
-        let dir = self.config.data_dir.join("crashes").join(&today);
+        let dir = self.config.data_dir.join(kind).join(&today);
         let n = self.counter.fetch_add(1, Ordering::Relaxed);
         let file = dir.join(format!("{now}-{}-{n}.json", std::process::id()));
-        // Regrava a partir do tipo: campos desconhecidos não chegam ao disco.
-        let data = match serde_json::to_vec_pretty(&report) {
-            Ok(d) => d,
-            Err(_) => return reply(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
-        };
         let write = async {
             tokio::fs::create_dir_all(&dir).await?;
             tokio::fs::write(&file, data).await

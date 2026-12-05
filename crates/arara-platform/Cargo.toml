@@ -1,0 +1,22 @@
+[package]
+name = "arara-platform"
+description = "Integração com o sistema: navegador padrão, instância única e URLs abertas pelo sistema"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+getrandom = "0.3"
+
+# Eventos Apple (`open location`): o macOS entrega URLs por eles, não pelo argv.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

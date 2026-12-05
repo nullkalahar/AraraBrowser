@@ -41,6 +41,10 @@ pub struct Settings {
     pub crash_upload: bool,
     /// Instalar atualizações verificadas ao fechar o navegador.
     pub auto_install_updates: bool,
+    /// A página de primeira execução (`arara://welcome`) já foi mostrada.
+    pub welcome_shown: bool,
+    /// Idioma da interface (`pt-BR`, `en`); `None` = o idioma do sistema.
+    pub language: Option<String>,
 }
 
 impl Default for Settings {
@@ -62,6 +66,8 @@ impl Default for Settings {
             download_dir: None,
             crash_upload: false,
             auto_install_updates: true,
+            welcome_shown: false,
+            language: None,
         }
     }
 }

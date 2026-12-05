@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use arara_collector::{Collector, Config, MAX_REPORT_BYTES, RATE_LIMIT, serve};
+use arara_collector::{Collector, Config, MAX_COMPAT_BYTES, MAX_REPORT_BYTES, RATE_LIMIT, serve};
 
 fn start(data: &std::path::Path, updates: &std::path::Path) -> String {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -96,6 +96,51 @@ fn receives_reports_and_serves_updates() {
             .as_u16();
     }
     assert_eq!(last, 429);
+}
+
+#[test]
+fn receives_compat_reports_and_cleans_them_again() {
+    let data = tempfile::tempdir().unwrap();
+    let updates = tempfile::tempdir().unwrap();
+    let base = start(data.path(), updates.path());
+    let a = agent();
+    let page = url::Url::parse("https://loja.com.br/carrinho").unwrap();
+    let mut report = serde_json::to_value(
+        arara_core::CompatReport::new(
+            &page,
+            arara_core::CompatProblem::Login,
+            "o botão de pagar não faz nada",
+            &["TypeError: x is undefined".into()],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    // Um cliente modificado tenta mandar consulta, campos extras e console demais.
+    report["url"] = "https://loja.com.br/carrinho?cpf=123#topo".into();
+    report["cookies"] = "segredo".into();
+    report["console_errors"] = serde_json::json!(vec!["e"; 50]);
+    let r = a
+        .post(format!("{base}/v1/compat"))
+        .send(report.to_string())
+        .unwrap();
+    assert_eq!(r.status(), 202);
+    let files = walk(&data.path().join("compat"));
+    assert_eq!(files.len(), 1);
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&files[0]).unwrap()).unwrap();
+    assert_eq!(saved["url"], "https://loja.com.br/carrinho");
+    assert_eq!(saved["problem"], "login");
+    assert!(saved.get("cookies").is_none());
+    assert_eq!(
+        saved["console_errors"].as_array().unwrap().len(),
+        arara_core::compat::MAX_CONSOLE
+    );
+
+    // Páginas internas, JSON inválido e corpo grande demais.
+    report["url"] = "arara://settings/".into();
+    let post = |body: String| a.post(format!("{base}/v1/compat")).send(body).unwrap().status();
+    assert_eq!(post(report.to_string()), 400);
+    assert_eq!(post("{}".into()), 400);
+    assert_eq!(post("x".repeat(MAX_COMPAT_BYTES + 1)), 413);
 }
 
 fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {

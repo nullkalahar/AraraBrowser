@@ -4,6 +4,8 @@
 //! versionadas por `PRAGMA user_version`. As sugestões da omnibox usam
 //! *frecência* (frequência × recência), o mesmo princípio do Firefox.
 
+pub mod import;
+
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 

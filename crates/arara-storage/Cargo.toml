@@ -10,8 +10,8 @@ publish.workspace = true
 rusqlite.workspace = true
 url.workspace = true
 thiserror.workspace = true
-
-[dev-dependencies]
+serde_json.workspace = true
+# Cópias temporárias dos bancos de outros navegadores (importação).
 tempfile.workspace = true
 
 [lints]
