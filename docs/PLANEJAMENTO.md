@@ -273,7 +273,7 @@ Contratar cedo pessoas com experiência em Servo, Gecko ou Chromium — o conhec
 
 ---
 
-## 11. Estado da execução (atualizado em 04/12/2026)
+## 11. Estado da execução (atualizado em 05/12/2026)
 
 Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 
@@ -316,6 +316,17 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 O restante não foi iniciado. WebRTC, DRM e mídia dependem do motor
 e exigem trabalho no Servo; o caminho é contribuir upstream ou manter patches
 via `[patch.crates-io]` (ADR 0001).
+
+### Fase D da beta pública — confiança e primeira execução
+| Item | Estado |
+|---|---|
+| Licença MPL-2.0 e avisos de terceiros | ✅ `LICENSE`; `THIRD_PARTY_NOTICES` gerado por `tools/third_party_notices.py` (no lugar do cargo-about; `--check` no CI falha se um crate não declara licença), copiado nos pacotes e mostrado em `arara://about/licencas` (ADR 0022) |
+| Política de privacidade | ✅ `docs/PRIVACIDADE.md` / `docs/PRIVACY.md`, em `arara://about/privacidade` |
+| Primeira execução (`arara://welcome`) | ✅ busca, consentimento de falhas, importação e navegador padrão (ADR 0021); E2E `tests/e2e/welcome.arara` só no CI |
+| Navegador padrão e instância única | 🟡 macOS (LaunchServices + evento `GURL`), Windows (ProgIds no HKCU + Configurações), Linux (`xdg-settings`); URLs do sistema vão para a instância aberta por TCP local com token (ADR 0019). Não verificado em máquinas reais |
+| Importar favoritos e histórico | ✅ Chrome/Chromium/Brave/Edge (`Bookmarks` + `History`), Firefox (`places.sqlite`, cópia somente leitura) e HTML Netscape, em `arara://import` e `--import`; E2E `tests/e2e/import.arara` só no CI |
+| "Site não funciona" | ✅ menu → `arara://report` mostra o que será enviado → `POST /v1/compat` no `arara-collector` (URL sem query, erros do console limitados). Falta o endereço de produção |
+| Textos pt-BR e inglês | ✅ catálogo `crates/arara-app/src/i18n.rs` pelo idioma do sistema, com escolha nas configurações (ADR 0020). O inspetor ainda tem alguns textos só em português |
 
 ### Observações do trabalho até aqui
 - Servo 0.8 renderiza bem sites reais testados (example.com, UOL).
