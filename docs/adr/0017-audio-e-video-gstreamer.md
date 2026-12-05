@@ -119,8 +119,20 @@ Windows.
   exceções novas.
 
 ## Medição
-| Plataforma | Sem mídia | Com mídia | Acréscimo |
+Mac arm64, build de lançamento, 05/12/2026 (sem mídia: pacote de 04/12/2026).
+
+| Artefato | Sem mídia | Com mídia | Acréscimo |
 |---|---|---|---|
-| macOS (.app, arm64) | — | — | a medir no primeiro build com mídia |
+| `Arara.app` (em disco) | 137 MB | 204 MB | +67 MB (62 MB de GStreamer em 88 arquivos) |
+| `Arara.dmg` | 53,4 MB | 79,5 MB | +26 MB |
+| `.app.tar.gz` (atualização) | 47,4 MB | 71,7 MB | +24 MB |
 | Windows (zip) | — | — | a medir no CI |
-| Linux (.deb) | — | — | só as dependências (GStreamer do sistema) |
+| Linux (.deb) | — | — | só dependências (GStreamer do sistema) |
+
+Maiores peças: `libavcodec` (12,7 MB), `libMoltenVK` (7,3 MB, puxada pelo
+`gstvulkan` via `applemedia`/`opengl`), `libcrypto` (6 MB, do `gstdtls`, só
+para WebRTC), `libgio`, `libvpx`. Cortes possíveis: tirar WebRTC
+(`gstwebrtc`, `gstdtls`, `gstnice`, `gstrtp*`) enquanto o Servo não o expõe
+(`dom_webrtc_enabled` desligado) e o Vulkan. Conferido no pacote: todas as
+dependências `@rpath` resolvem dentro de `MacOS/lib`, nenhum rpath absoluto,
+só arm64, assinatura válida.
