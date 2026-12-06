@@ -397,6 +397,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "arara-mse"
+version = "0.1.0"
+
+[[package]]
 name = "arara-net"
 version = "0.1.0"
 dependencies = [
