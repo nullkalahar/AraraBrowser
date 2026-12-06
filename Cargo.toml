@@ -61,6 +61,8 @@ panic = "abort"
 # Correções no Servo mantidas aqui até entrarem upstream (ADR 0001).
 # Cada pasta é a versão publicada com o patch descrito em patches/README.md.
 [patch.crates-io]
+servo-media-gstreamer = { path = "patches/servo-media-gstreamer" }
+servo-media-player = { path = "patches/servo-media-player" }
 servo-net = { path = "patches/servo-net" }
 servo-webdriver-server = { path = "patches/servo-webdriver-server" }
 servo-webgl = { path = "patches/servo-webgl" }

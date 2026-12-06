@@ -7569,9 +7569,8 @@ dependencies = [
 [[package]]
 name = "servo-media-gstreamer"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7bb5bc60a53436a224a57f23059a494bf84296119f1c6e8f5bbba8a2af3fa96f"
 dependencies = [
+ "arara-mse",
  "byte-slice-cast",
  "data-url",
  "glib",
@@ -7666,9 +7665,8 @@ dependencies = [
 [[package]]
 name = "servo-media-player"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd072c0c9456f27cd17e9b3a752bf3a6e570468e806bc7d085d1a521e76f9083"
 dependencies = [
+ "arara-mse",
  "malloc_size_of_derive",
  "serde",
  "servo-base",

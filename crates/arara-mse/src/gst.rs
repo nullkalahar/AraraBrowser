@@ -143,7 +143,7 @@ pub fn register() -> Result<(), glib::BoolError> {
 }
 
 /// Controle da fonte a partir do `MediaSource` (pode ir para outras threads).
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MseSource {
     element: gst::Element,
 }
