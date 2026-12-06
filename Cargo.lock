@@ -399,6 +399,11 @@ dependencies = [
 [[package]]
 name = "arara-mse"
 version = "0.1.0"
+dependencies = [
+ "glib",
+ "gstreamer",
+ "gstreamer-app",
+]
 
 [[package]]
 name = "arara-net"

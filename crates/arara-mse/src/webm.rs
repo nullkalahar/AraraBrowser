@@ -1,15 +1,12 @@
 //! WebM (Matroska), formato "video/webm" do registro de formatos do MSE:
 //! inicialização = cabeçalho EBML + início do `Segment` + `Info` + `Tracks`;
-//! mídia = um `Cluster`.
-//!
-//! O segmento de inicialização entregue ao demuxer leva o `Segment` com
-//! tamanho desconhecido e só `Info` e `Tracks`: os `Cluster` chegam fora da
-//! ordem de bytes do arquivo original (seek, troca de qualidade), e posições
-//! de `SeekHead`/`Cues` não valeriam.
+//! mídia = um `Cluster` (inteiro, ou em pedaços quando o tamanho é
+//! desconhecido, como numa transmissão ao vivo).
 
 use std::collections::HashMap;
+use std::ops::Range;
 
-use crate::{Frame, InitSegment, MediaSegment, ParseError, Parsed, TrackInfo, TrackKind};
+use crate::{CodecConfig, Frame, InitSegment, MediaSegment, ParseError, Parsed, TrackInfo, TrackKind};
 
 const EBML: u32 = 0x1A45_DFA3;
 const SEGMENT: u32 = 0x1853_8067;
@@ -20,7 +17,15 @@ const TRACK_ENTRY: u32 = 0xAE;
 const TRACK_NUMBER: u32 = 0xD7;
 const TRACK_TYPE: u32 = 0x83;
 const CODEC_ID: u32 = 0x86;
+const CODEC_PRIVATE: u32 = 0x63A2;
 const DEFAULT_DURATION: u32 = 0x23_E383;
+const CONTENT_ENCODINGS: u32 = 0x6D80;
+const VIDEO: u32 = 0xE0;
+const PIXEL_WIDTH: u32 = 0xB0;
+const PIXEL_HEIGHT: u32 = 0xBA;
+const AUDIO: u32 = 0xE1;
+const SAMPLING_FREQUENCY: u32 = 0xB5;
+const CHANNELS: u32 = 0x9F;
 const CLUSTER: u32 = 0x1F43_B675;
 const TIMECODE: u32 = 0xE7;
 const SIMPLE_BLOCK: u32 = 0xA3;
@@ -43,7 +48,6 @@ const SEGMENT_CHILDREN: &[u32] = &[
     EBML,
 ];
 
-const UNKNOWN_SIZE: &[u8] = &[0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
 const MAX_ELEMENT: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -66,19 +70,18 @@ enum State {
 pub struct Parser {
     buf: Vec<u8>,
     state: State,
-    /// Inicialização em montagem: cabeçalho EBML + `Segment` + `Info`.
-    init: Vec<u8>,
     timecode_scale: u64,
     tracks: HashMap<u64, TrackTiming>,
     initialized: bool,
     /// `Cluster` de tamanho desconhecido em andamento.
     cluster: Option<OpenCluster>,
-    last_delta: HashMap<u64, f64>,
+    last_delta: HashMap<u32, f64>,
 }
 
+#[derive(Default)]
 struct OpenCluster {
     timecode: Option<u64>,
-    /// Bytes ainda não entregues (cabeçalho + filhos completos).
+    /// Bytes dos filhos completos ainda não entregues.
     bytes: Vec<u8>,
     blocks: Vec<Block>,
 }
@@ -88,6 +91,8 @@ struct Block {
     timecode: i64,
     keyframe: bool,
     duration: Option<u64>,
+    /// Quadros do bloco (mais de um com "lacing"), em `OpenCluster::bytes`.
+    frames: Vec<Range<usize>>,
 }
 
 impl Default for Parser {
@@ -95,7 +100,6 @@ impl Default for Parser {
         Self {
             buf: Vec::new(),
             state: State::Header,
-            init: Vec::new(),
             timecode_scale: 1_000_000,
             tracks: HashMap::new(),
             initialized: false,
@@ -114,9 +118,6 @@ impl Parser {
         } else {
             State::Header
         };
-        if !self.initialized {
-            self.init.clear();
-        }
     }
 
     pub fn append(&mut self, data: &[u8]) -> Result<Vec<Parsed>, ParseError> {
@@ -142,8 +143,6 @@ impl Parser {
                     if rest.len() < total {
                         break;
                     }
-                    self.init.clear();
-                    self.init.extend_from_slice(&rest[..total]);
                     self.state = State::SegmentStart;
                     pos += total;
                 },
@@ -151,8 +150,6 @@ impl Parser {
                     if header.id != SEGMENT {
                         return Err(ParseError(format!("esperava o Segment, veio {:#x}", header.id)));
                     }
-                    self.init.extend_from_slice(&rest[..header.id_len]);
-                    self.init.extend_from_slice(UNKNOWN_SIZE);
                     self.state = State::InSegment;
                     pos += header.len;
                 },
@@ -167,27 +164,22 @@ impl Parser {
                         }
                         match header.size {
                             Some(_) => {
+                                known(&header)?;
                                 if rest.len() < total {
                                     break;
                                 }
-                                let body = &rest[header.len..total];
                                 let mut cluster = OpenCluster {
-                                    timecode: None,
                                     bytes: rest[..total].to_vec(),
-                                    blocks: Vec::new(),
+                                    ..Default::default()
                                 };
-                                for (id, child) in children(body)? {
-                                    read_cluster_child(&mut cluster, id, child)?;
+                                for (id, range) in children(&rest[..total], header.len)? {
+                                    read_cluster_child(&mut cluster, id, range)?;
                                 }
                                 out.push(Parsed::Media(self.finish(cluster)?));
                                 pos += total;
                             },
                             None => {
-                                self.cluster = Some(OpenCluster {
-                                    timecode: None,
-                                    bytes: rest[..header.len].to_vec(),
-                                    blocks: Vec::new(),
-                                });
+                                self.cluster = Some(OpenCluster::default());
                                 self.state = State::InCluster;
                                 pos += header.len;
                             },
@@ -201,25 +193,18 @@ impl Parser {
                         let body = &rest[header.len..total];
                         match header.id {
                             INFO => {
-                                for (id, child) in children(body)? {
+                                for (id, r) in children(body, 0)? {
                                     if id == TIMECODE_SCALE {
-                                        self.timecode_scale = uint(child)?.max(1);
+                                        self.timecode_scale = uint(&body[r])?.max(1);
                                     }
-                                }
-                                if !self.init.is_empty() {
-                                    self.init.extend_from_slice(&rest[..total]);
                                 }
                             },
                             TRACKS => {
                                 let tracks = self.parse_tracks(body)?;
-                                self.init.extend_from_slice(&rest[..total]);
                                 self.initialized = true;
-                                out.push(Parsed::Init(InitSegment {
-                                    bytes: std::mem::take(&mut self.init),
-                                    tracks,
-                                }));
+                                out.push(Parsed::Init(InitSegment { tracks }));
                             },
-                            // SeekHead, Cues, Tags, Void…: não vão ao demuxer.
+                            // SeekHead, Cues, Tags, Void…: só índices.
                             _ => {},
                         }
                         pos += total;
@@ -239,8 +224,10 @@ impl Parser {
                         break;
                     }
                     let cluster = self.cluster.as_mut().expect("cluster aberto");
-                    read_cluster_child(cluster, header.id, &rest[header.len..total])?;
+                    let base = cluster.bytes.len();
                     cluster.bytes.extend_from_slice(&rest[..total]);
+                    let body = base + header.len..base + total;
+                    read_cluster_child(cluster, header.id, body)?;
                     pos += total;
                 },
             }
@@ -248,21 +235,16 @@ impl Parser {
         buf.drain(..pos);
         self.buf = buf;
         // Fim do append dentro de um Cluster aberto: entrega os quadros já
-        // completos, como pede a especificação ("coded frames as they arrive").
+        // completos, como pede a especificação.
         if let Some(cluster) = &mut self.cluster
             && !cluster.blocks.is_empty()
         {
-            let timecode = cluster.timecode;
-            let delivered = OpenCluster {
-                timecode,
+            let piece = OpenCluster {
+                timecode: cluster.timecode,
                 bytes: std::mem::take(&mut cluster.bytes),
                 blocks: std::mem::take(&mut cluster.blocks),
             };
-            // Próximo pedaço: cabeçalho de Cluster sintético com o Timecode.
-            if let Some(tc) = timecode {
-                cluster.bytes = synthetic_cluster_header(tc);
-            }
-            out.push(Parsed::Media(self.finish(delivered)?));
+            out.push(Parsed::Media(self.finish(piece)?));
         }
         Ok(out)
     }
@@ -270,13 +252,18 @@ impl Parser {
     fn parse_tracks(&mut self, body: &[u8]) -> Result<Vec<TrackInfo>, ParseError> {
         let mut infos = Vec::new();
         let mut timings = HashMap::new();
-        for (id, entry) in children(body)? {
+        for (id, entry) in children(body, 0)? {
             if id != TRACK_ENTRY {
                 continue;
             }
-            let (mut number, mut kind, mut codec, mut default) =
-                (None, TrackKind::Other, String::new(), None);
-            for (id, value) in children(entry)? {
+            let entry = &body[entry];
+            let mut number = None;
+            let mut kind = TrackKind::Other;
+            let mut codec = String::new();
+            let mut default = None;
+            let mut config = CodecConfig::default();
+            for (id, r) in children(entry, 0)? {
+                let value = &entry[r];
                 match id {
                     TRACK_NUMBER => number = Some(uint(value)?),
                     TRACK_TYPE => {
@@ -288,7 +275,31 @@ impl Parser {
                         }
                     },
                     CODEC_ID => codec = String::from_utf8_lossy(value).trim_end_matches('\0').to_string(),
+                    CODEC_PRIVATE => config.private = Some(value.to_vec()),
                     DEFAULT_DURATION => default = Some(uint(value)?),
+                    CONTENT_ENCODINGS => {
+                        return Err(ParseError(
+                            "faixa codificada ou criptografada (DRM) não é suportada".into(),
+                        ));
+                    },
+                    VIDEO => {
+                        for (id, r) in children(value, 0)? {
+                            match id {
+                                PIXEL_WIDTH => config.width = uint(&value[r])? as u32,
+                                PIXEL_HEIGHT => config.height = uint(&value[r])? as u32,
+                                _ => {},
+                            }
+                        }
+                    },
+                    AUDIO => {
+                        for (id, r) in children(value, 0)? {
+                            match id {
+                                SAMPLING_FREQUENCY => config.sample_rate = float(&value[r])?.round() as u32,
+                                CHANNELS => config.channels = uint(&value[r])? as u32,
+                                _ => {},
+                            }
+                        }
+                    },
                     _ => {},
                 }
             }
@@ -301,7 +312,12 @@ impl Parser {
                     audio: kind == TrackKind::Audio,
                 },
             );
-            infos.push(TrackInfo { id, kind, codec });
+            infos.push(TrackInfo {
+                id,
+                kind,
+                codec,
+                config,
+            });
         }
         if infos.is_empty() {
             return Err(ParseError("Tracks sem faixas".into()));
@@ -315,26 +331,33 @@ impl Parser {
             .timecode
             .ok_or_else(|| ParseError("Cluster sem Timecode".into()))?;
         let scale = self.timecode_scale as f64 / 1e9;
-        let mut frames: Vec<Frame> = Vec::with_capacity(cluster.blocks.len());
-        let mut explicit: Vec<Option<f64>> = Vec::with_capacity(cluster.blocks.len());
+        let mut frames: Vec<Frame> = Vec::new();
+        let mut data = Vec::new();
+        let mut explicit: Vec<Option<f64>> = Vec::new();
         for b in &cluster.blocks {
             let timing = self
                 .tracks
                 .get(&b.track)
                 .ok_or_else(|| ParseError(format!("bloco da faixa {} não declarada", b.track)))?;
             let t = (base as i64 + b.timecode) as f64 * scale;
-            let duration = b
+            let n = b.frames.len() as f64;
+            // Duração do bloco dividida entre os quadros do "lacing".
+            let each = b
                 .duration
-                .map(|d| d as f64 * scale)
+                .map(|d| d as f64 * scale / n)
                 .or(timing.default_duration_ns.map(|ns| ns as f64 / 1e9));
-            explicit.push(duration);
-            frames.push(Frame {
-                track: b.track as u32,
-                pts: t,
-                dts: t,
-                duration: 0.0,
-                keyframe: b.keyframe || timing.audio,
-            });
+            for (i, range) in b.frames.iter().enumerate() {
+                let pts = t + i as f64 * each.unwrap_or(0.0);
+                explicit.push(each);
+                frames.push(Frame {
+                    track: b.track as u32,
+                    pts,
+                    dts: pts,
+                    duration: 0.0,
+                    keyframe: b.keyframe || timing.audio,
+                });
+                data.push(range.clone());
+            }
         }
         // Sem duração declarada: até o próximo quadro da mesma faixa (em
         // ordem de apresentação); o último repete o intervalo anterior.
@@ -345,54 +368,61 @@ impl Parser {
         for (track, mut idx) in by_track {
             idx.sort_by(|&a, &b| frames[a].pts.total_cmp(&frames[b].pts));
             for (k, &i) in idx.iter().enumerate() {
-                let next = idx.get(k + 1).map(|&j| frames[j].pts - frames[i].pts);
+                let next = idx
+                    .get(k + 1)
+                    .map(|&j| frames[j].pts - frames[i].pts)
+                    .filter(|d| *d > 0.0);
                 let d = explicit[i]
                     .or(next)
-                    .or_else(|| self.last_delta.get(&u64::from(track)).copied())
+                    .or_else(|| self.last_delta.get(&track).copied())
                     .unwrap_or(0.0);
                 frames[i].duration = d;
                 if let Some(n) = next {
-                    self.last_delta.insert(u64::from(track), n);
+                    self.last_delta.insert(track, n);
                 }
             }
         }
         Ok(MediaSegment {
-            bytes: cluster.bytes,
+            bytes: cluster.bytes.into(),
             frames,
+            data,
         })
     }
 }
 
-fn read_cluster_child(cluster: &mut OpenCluster, id: u32, body: &[u8]) -> Result<(), ParseError> {
+/// Lê um filho do `Cluster` que está em `cluster.bytes[body]`.
+fn read_cluster_child(cluster: &mut OpenCluster, id: u32, body: Range<usize>) -> Result<(), ParseError> {
     match id {
-        TIMECODE => cluster.timecode = Some(uint(body)?),
+        TIMECODE => cluster.timecode = Some(uint(&cluster.bytes[body])?),
         SIMPLE_BLOCK => {
-            let (track, timecode, flags) = block_header(body)?;
+            let (track, timecode, flags, frames) = block(&cluster.bytes, body)?;
             cluster.blocks.push(Block {
                 track,
                 timecode,
                 keyframe: flags & 0x80 != 0,
                 duration: None,
+                frames,
             });
         },
         BLOCK_GROUP => {
-            let mut block = None;
+            let mut found = None;
             let mut duration = None;
             let mut referenced = false;
-            for (id, child) in children(body)? {
+            for (id, r) in children(&cluster.bytes[..body.end], body.start)? {
                 match id {
-                    BLOCK => block = Some(block_header(child)?),
-                    BLOCK_DURATION => duration = Some(uint(child)?),
+                    BLOCK => found = Some(block(&cluster.bytes, r)?),
+                    BLOCK_DURATION => duration = Some(uint(&cluster.bytes[r])?),
                     REFERENCE_BLOCK => referenced = true,
                     _ => {},
                 }
             }
-            if let Some((track, timecode, _)) = block {
+            if let Some((track, timecode, _, frames)) = found {
                 cluster.blocks.push(Block {
                     track,
                     timecode,
                     keyframe: !referenced,
                     duration,
+                    frames,
                 });
             }
         },
@@ -401,29 +431,78 @@ fn read_cluster_child(cluster: &mut OpenCluster, id: u32, body: &[u8]) -> Result
     Ok(())
 }
 
-fn synthetic_cluster_header(timecode: u64) -> Vec<u8> {
-    let mut out = CLUSTER.to_be_bytes().to_vec();
-    out.extend_from_slice(UNKNOWN_SIZE);
-    out.push(TIMECODE as u8);
-    out.push(0x88); // tamanho 8
-    out.extend_from_slice(&timecode.to_be_bytes());
-    out
-}
+type BlockParts = (u64, i64, u8, Vec<Range<usize>>);
 
-/// Número da faixa, tempo relativo e flags de um (Simple)Block.
-fn block_header(body: &[u8]) -> Result<(u64, i64, u8), ParseError> {
-    let (track, n) = vint(body)?.ok_or_else(|| ParseError("bloco truncado".into()))?;
+/// Faixa, tempo relativo, flags e quadros de um (Simple)Block que está em
+/// `bytes[body]`.
+fn block(bytes: &[u8], body: Range<usize>) -> Result<BlockParts, ParseError> {
+    let data = &bytes[body.clone()];
+    let truncated = || ParseError("bloco truncado".into());
+    let (track, n) = vint(data)?.ok_or_else(truncated)?;
     let track = track.ok_or_else(|| ParseError("número de faixa inválido".into()))?;
-    if body.len() < n + 3 {
-        return Err(ParseError("bloco truncado".into()));
+    if data.len() < n + 3 {
+        return Err(truncated());
     }
-    let timecode = i16::from_be_bytes([body[n], body[n + 1]]);
-    Ok((track, i64::from(timecode), body[n + 2]))
+    let timecode = i64::from(i16::from_be_bytes([data[n], data[n + 1]]));
+    let flags = data[n + 2];
+    let mut pos = n + 3;
+    let lacing = (flags >> 1) & 3;
+    if lacing == 0 {
+        let whole = std::iter::once(body.start + pos..body.end).collect();
+        return Ok((track, timecode, flags, whole));
+    }
+    let count = usize::from(*data.get(pos).ok_or_else(truncated)?) + 1;
+    pos += 1;
+    let mut sizes = Vec::with_capacity(count);
+    match lacing {
+        // Xiph: cada tamanho é uma soma de bytes até um menor que 255.
+        1 => {
+            for _ in 0..count - 1 {
+                let mut size = 0usize;
+                loop {
+                    let b = *data.get(pos).ok_or_else(truncated)?;
+                    pos += 1;
+                    size += usize::from(b);
+                    if b != 255 {
+                        break;
+                    }
+                }
+                sizes.push(size);
+            }
+        },
+        // EBML: o primeiro tamanho e depois diferenças com sinal.
+        3 => {
+            let (first, len) = vint(&data[pos..])?.ok_or_else(truncated)?;
+            let mut size = first.ok_or_else(truncated)? as i64;
+            pos += len;
+            sizes.push(size as usize);
+            for _ in 1..count - 1 {
+                let (raw, len) = vint(&data[pos..])?.ok_or_else(truncated)?;
+                let raw = raw.ok_or_else(truncated)? as i64;
+                pos += len;
+                size += raw - ((1i64 << (7 * len - 1)) - 1);
+                sizes.push(usize::try_from(size).map_err(|_| truncated())?);
+            }
+        },
+        // Fixo: partes iguais.
+        _ => {
+            let each = (data.len() - pos) / count;
+            sizes.extend(std::iter::repeat_n(each, count - 1));
+        },
+    }
+    let used: usize = sizes.iter().sum();
+    let last = (data.len() - pos).checked_sub(used).ok_or_else(truncated)?;
+    sizes.push(last);
+    let mut frames = Vec::with_capacity(count);
+    for size in sizes {
+        frames.push(body.start + pos..body.start + pos + size);
+        pos += size;
+    }
+    Ok((track, timecode, flags, frames))
 }
 
 struct Header {
     id: u32,
-    id_len: usize,
     /// `None` = tamanho desconhecido.
     size: Option<u64>,
     /// ID + tamanho.
@@ -459,7 +538,6 @@ fn element_header(data: &[u8]) -> Result<Option<Header>, ParseError> {
     };
     Ok(Some(Header {
         id,
-        id_len,
         size,
         len: id_len + size_len,
     }))
@@ -467,7 +545,9 @@ fn element_header(data: &[u8]) -> Result<Option<Header>, ParseError> {
 
 /// Inteiro de tamanho variável do EBML. `Ok(None)` se faltam bytes; o valor
 /// é `None` quando todos os bits são 1 (tamanho desconhecido).
-fn vint(data: &[u8]) -> Result<Option<(Option<u64>, usize)>, ParseError> {
+type Vint = Option<(Option<u64>, usize)>;
+
+fn vint(data: &[u8]) -> Result<Vint, ParseError> {
     let Some(&first) = data.first() else {
         return Ok(None);
     };
@@ -493,16 +573,34 @@ fn uint(data: &[u8]) -> Result<u64, ParseError> {
     Ok(data.iter().fold(0u64, |acc, &b| acc << 8 | u64::from(b)))
 }
 
-fn children(mut data: &[u8]) -> Result<Vec<(u32, &[u8])>, ParseError> {
+fn float(data: &[u8]) -> Result<f64, ParseError> {
+    match data.len() {
+        4 => Ok(f64::from(f32::from_be_bytes([
+            data[0], data[1], data[2], data[3],
+        ]))),
+        8 => {
+            let mut b = [0; 8];
+            b.copy_from_slice(data);
+            Ok(f64::from_be_bytes(b))
+        },
+        0 => Ok(0.0),
+        _ => Err(ParseError("número de ponto flutuante inválido".into())),
+    }
+}
+
+/// Filhos de `data[start..]`, com as posições do corpo de cada um em `data`.
+fn children(data: &[u8], start: usize) -> Result<Vec<(u32, Range<usize>)>, ParseError> {
     let mut out = Vec::new();
-    while !data.is_empty() {
-        let h = element_header(data)?.ok_or_else(|| ParseError("elemento truncado".into()))?;
+    let mut pos = start;
+    while pos < data.len() {
+        let h = element_header(&data[pos..])?.ok_or_else(|| ParseError("elemento truncado".into()))?;
         let size = known(&h)? as usize;
-        if data.len() < h.len + size {
+        let body = pos + h.len..pos + h.len + size;
+        if body.end > data.len() {
             return Err(ParseError(format!("elemento {:#x} truncado", h.id)));
         }
-        out.push((h.id, &data[h.len..h.len + size]));
-        data = &data[h.len + size..];
+        out.push((h.id, body.clone()));
+        pos = body.end;
     }
     Ok(out)
 }
@@ -537,6 +635,16 @@ pub(crate) mod build {
             let mut e = uint_el(TRACK_NUMBER, n);
             e.extend(uint_el(TRACK_TYPE, if video { 1 } else { 2 }));
             e.extend(element(CODEC_ID, if video { b"V_VP9" } else { b"A_OPUS" }));
+            if video {
+                let mut v = uint_el(PIXEL_WIDTH, 640);
+                v.extend(uint_el(PIXEL_HEIGHT, 360));
+                e.extend(element(VIDEO, &v));
+            } else {
+                e.extend(element(CODEC_PRIVATE, b"OpusHead\x01\x02"));
+                let mut a = element(SAMPLING_FREQUENCY, &48_000f64.to_be_bytes());
+                a.extend(uint_el(CHANNELS, 2));
+                e.extend(element(AUDIO, &a));
+            }
             entries.extend(element(TRACK_ENTRY, &e));
         }
         segment_body.extend(element(TRACKS, &entries));
@@ -551,7 +659,7 @@ pub(crate) mod build {
         let mut b = vec![0x80 | track];
         b.extend_from_slice(&rel.to_be_bytes());
         b.push(if key { 0x80 } else { 0 });
-        b.extend_from_slice(&[0xCD; 4]);
+        b.extend_from_slice(&[track, rel as u8]);
         element(SIMPLE_BLOCK, &b)
     }
 
@@ -570,7 +678,7 @@ pub(crate) mod build {
 
     pub fn unknown_cluster(track: u8, timecode: u64, count: i16, step: i16) -> Vec<u8> {
         let mut out = CLUSTER.to_be_bytes().to_vec();
-        out.extend_from_slice(UNKNOWN_SIZE);
+        out.extend_from_slice(&[0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
         out.extend(cluster_body(track, timecode, count, step));
         out
     }
@@ -602,17 +710,11 @@ mod tests {
         assert_eq!(parsed.len(), 3);
         let Parsed::Init(i) = &parsed[0] else { panic!() };
         assert_eq!(i.tracks.len(), 2);
-        assert_eq!(
-            i.tracks[0],
-            TrackInfo {
-                id: 1,
-                kind: TrackKind::Video,
-                codec: "V_VP9".into()
-            }
-        );
-        // Sem SeekHead e com o Segment de tamanho desconhecido.
-        assert!(!i.bytes.windows(8).any(|w| w == b"seekhead"));
-        assert!(i.bytes.windows(UNKNOWN_SIZE.len()).any(|w| w == UNKNOWN_SIZE));
+        assert_eq!(i.tracks[0].codec, "V_VP9");
+        assert_eq!((i.tracks[0].config.width, i.tracks[0].config.height), (640, 360));
+        let audio = &i.tracks[1].config;
+        assert_eq!((audio.channels, audio.sample_rate), (2, 48_000));
+        assert_eq!(audio.private.as_deref(), Some(&b"OpusHead\x01\x02"[..]));
         let v = media(&parsed[1]);
         assert_eq!(v.frames.len(), 25);
         assert_eq!(v.frames[0].pts, 1.0);
@@ -620,6 +722,7 @@ mod tests {
         assert!((v.frames[1].duration - 0.04).abs() < 1e-9);
         // O último quadro repete o intervalo anterior.
         assert!((v.frames[24].end() - 2.0).abs() < 1e-9);
+        assert_eq!(&v.bytes[v.data[3].clone()], &[1, 120]);
         let a = media(&parsed[2]);
         assert!(a.frames.iter().all(|f| f.keyframe));
     }
@@ -632,7 +735,22 @@ mod tests {
         let whole = parse_all(&[&all]);
         assert_eq!(whole.len(), 3);
         let pieces: Vec<&[u8]> = all.chunks(1).collect();
-        assert_eq!(parse_all(&pieces), whole);
+        let frames = |v: &[Parsed]| -> Vec<(Frame, Vec<u8>)> {
+            v.iter()
+                .filter_map(|p| match p {
+                    Parsed::Media(m) => Some(m),
+                    _ => None,
+                })
+                .flat_map(|m| {
+                    m.frames
+                        .iter()
+                        .zip(&m.data)
+                        .map(|(f, r)| (*f, m.bytes[r.clone()].to_vec()))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        assert_eq!(frames(&parse_all(&pieces)), frames(&whole));
     }
 
     #[test]
@@ -650,8 +768,7 @@ mod tests {
         let second = p.append(&rest).unwrap();
         let tail = media(&second[0]);
         assert_eq!(n1 + tail.frames.len(), 10);
-        // O segundo pedaço começa com um cabeçalho de Cluster próprio.
-        assert_eq!(&tail.bytes[..4], &CLUSTER.to_be_bytes());
+        assert_eq!(&tail.bytes[tail.data[0].clone()], &[1, (n1 * 40) as u8]);
         assert_eq!(media(&second[1]).frames[0].pts, 0.4);
     }
 
@@ -664,6 +781,32 @@ mod tests {
         let parsed = parse_all(&[&all]);
         assert!(matches!(parsed[2], Parsed::Init(_)));
         assert_eq!(parsed.len(), 4);
+    }
+
+    #[test]
+    fn lacing() {
+        // Xiph: 3 quadros de 2, 300 e o resto (3) bytes.
+        let mut body = vec![0x81, 0, 0, 0x80 | 0b10, 2, 2, 255, 45];
+        body.extend_from_slice(&[0xAA; 2]);
+        body.extend_from_slice(&[0xBB; 300]);
+        body.extend_from_slice(&[0xCC; 3]);
+        let (track, _, _, frames) = block(&body, 0..body.len()).unwrap();
+        assert_eq!(track, 1);
+        let sizes: Vec<usize> = frames.iter().map(|r| r.len()).collect();
+        assert_eq!(sizes, vec![2, 300, 3]);
+        assert_eq!(body[frames[2].start], 0xCC);
+        // EBML: 3 quadros de 10, 12 (+2) e o resto (5).
+        let mut body = vec![0x81, 0, 0, 0x80 | 0b110, 2, 0x8A, 0xC1];
+        body.extend_from_slice(&[0; 27]);
+        let (_, _, _, frames) = block(&body, 0..body.len()).unwrap();
+        let sizes: Vec<usize> = frames.iter().map(|r| r.len()).collect();
+        assert_eq!(sizes, vec![10, 12, 5]);
+        // Fixo: 2 quadros iguais.
+        let mut body = vec![0x81, 0, 0, 0x80 | 0b100, 1];
+        body.extend_from_slice(&[0; 8]);
+        let (_, _, _, frames) = block(&body, 0..body.len()).unwrap();
+        let sizes: Vec<usize> = frames.iter().map(|r| r.len()).collect();
+        assert_eq!(sizes, vec![4, 4]);
     }
 
     #[test]

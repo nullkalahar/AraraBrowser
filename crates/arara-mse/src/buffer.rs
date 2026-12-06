@@ -1,13 +1,14 @@
-//! Estado de um `SourceBuffer`: segmentos guardados, `buffered`,
-//! `timestampOffset`, `remove()`, cota e reenvio num seek.
+//! Estado de um `SourceBuffer`: os quadros de cada faixa, `buffered`,
+//! `timestampOffset`, `remove()`, cota e a entrega ao player.
 //!
-//! O demuxer do GStreamer recebe os bytes de cada segmento como chegaram. Por
-//! isso o que se guarda aqui é o segmento inteiro (para reenviar depois de um
-//! seek) e o tempo de cada quadro (para o que o JavaScript enxerga). Um
-//! `remove()` que corta um segmento pela metade some do `buffered`, mas o
-//! segmento continua guardado inteiro até não restar quadro nenhum dele.
+//! Cada faixa guarda seus quadros em ordem de decodificação. O player puxa o
+//! próximo quadro com [`SourceBufferState::next_sample`] a partir de um cursor;
+//! um seek ([`SourceBufferState::seek`]) põe o cursor no quadro-chave
+//! anterior à posição pedida. Quando falta o trecho seguinte (o site ainda não
+//! o enviou), `next_sample` devolve `None` e o player espera.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::sync::Arc;
 
 use crate::mime::{Container, ContentType};
@@ -22,21 +23,14 @@ const KEEP_BEHIND: f64 = 10.0;
 const KEEP_AHEAD: f64 = 10.0;
 /// Folga máxima entre quadros que ainda conta como contínuo.
 const MAX_GAP_TOLERANCE: f64 = 0.5;
+/// Depois de um seek sem quadro-chave antes da posição, aceita-se começar
+/// num quadro-chave até este tanto depois dela.
+const SEEK_FORWARD_TOLERANCE: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppendMode {
     Segments,
     Sequence,
-}
-
-/// O que entregar ao player, na ordem.
-#[derive(Clone, Debug, PartialEq)]
-pub enum PushSegment {
-    /// Segmento de inicialização (novo, ou repetido antes de um reenvio).
-    Init(Arc<[u8]>),
-    /// Segmento de mídia; `offset` (segundos) soma-se aos tempos do
-    /// contêiner (`timestampOffset`).
-    Media { bytes: Arc<[u8]>, offset: f64 },
 }
 
 #[derive(Debug, PartialEq)]
@@ -51,34 +45,89 @@ impl From<ParseError> for AppendError {
     }
 }
 
-struct Stored {
-    generation: usize,
+/// Um quadro pronto para o decodificador.
+#[derive(Clone, Debug)]
+pub struct Sample {
+    /// Tempos já com `timestampOffset`.
+    pub frame: Frame,
+    /// Índice do segmento de inicialização a que o quadro pertence (a
+    /// configuração do codec pode mudar numa troca de qualidade).
+    pub generation: usize,
     bytes: Arc<[u8]>,
-    offset: f64,
-    /// Já com `offset` aplicado.
-    frames: Vec<Frame>,
-    start: f64,
-    end: f64,
+    range: Range<usize>,
 }
 
-impl Stored {
-    fn bounds(&mut self) {
-        self.start = self.frames.iter().map(|f| f.pts).fold(f64::INFINITY, f64::min);
-        self.end = self
-            .frames
-            .iter()
-            .map(Frame::end)
-            .fold(f64::NEG_INFINITY, f64::max);
+impl Sample {
+    pub fn data(&self) -> &[u8] {
+        &self.bytes[self.range.clone()]
+    }
+}
+
+fn ns(seconds: f64) -> i64 {
+    (seconds * 1e9).round() as i64
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Cursor {
+    /// Começar no quadro-chave certo para esta posição (segundos).
+    Seek(f64),
+    /// Próximo quadro: o primeiro com dts ≥ `dts` (ns); `end` é onde terminou
+    /// o anterior (segundos), para notar um buraco.
+    At { dts: i64, end: f64 },
+}
+
+struct TrackBuffer {
+    kind: TrackKind,
+    /// Por dts em nanossegundos.
+    samples: BTreeMap<i64, Sample>,
+    cursor: Cursor,
+    max_duration: f64,
+}
+
+impl TrackBuffer {
+    fn new(kind: TrackKind) -> Self {
+        Self {
+            kind,
+            samples: BTreeMap::new(),
+            cursor: Cursor::Seek(0.0),
+            max_duration: 0.0,
+        }
     }
 
-    fn starts_with_keyframe(&self, video: &HashSet<u32>) -> bool {
-        video.iter().all(|track| {
-            self.frames
-                .iter()
-                .filter(|f| f.track == *track)
-                .min_by(|a, b| a.dts.total_cmp(&b.dts))
-                .is_none_or(|f| f.keyframe)
-        })
+    fn gap_tolerance(&self) -> f64 {
+        (2.0 * self.max_duration).clamp(0.001, MAX_GAP_TOLERANCE)
+    }
+
+    fn ranges(&self) -> TimeRanges {
+        let ranges = self
+            .samples
+            .values()
+            .map(|s| (s.frame.pts, s.frame.end()))
+            .collect();
+        TimeRanges::from_unsorted(ranges, self.gap_tolerance())
+    }
+
+    /// Tira os quadros com pts em `[start, end)` e os que dependem deles, até o
+    /// próximo quadro-chave. Devolve os bytes liberados.
+    fn remove(&mut self, start: f64, end: f64) -> usize {
+        let mut kill = Vec::new();
+        let mut cascading = false;
+        for (&dts, s) in &self.samples {
+            if s.frame.pts >= start && s.frame.pts < end {
+                kill.push(dts);
+                cascading = true;
+            } else if cascading {
+                if s.frame.keyframe {
+                    cascading = false;
+                } else {
+                    kill.push(dts);
+                }
+            }
+        }
+        kill.iter()
+            .filter_map(|dts| self.samples.remove(dts))
+            .map(|s| s.range.len())
+            .sum()
     }
 }
 
@@ -91,9 +140,9 @@ pub struct SourceBufferState {
     group_start: Option<f64>,
     group_end: Option<f64>,
     append_window: (f64, f64),
-    inits: Vec<Arc<[u8]>>,
-    tracks: Vec<TrackInfo>,
-    segments: Vec<Stored>,
+    /// Faixas de cada segmento de inicialização recebido.
+    generations: Vec<Vec<TrackInfo>>,
+    tracks: HashMap<u32, TrackBuffer>,
     bytes: usize,
     quota: usize,
 }
@@ -113,9 +162,8 @@ impl SourceBufferState {
             group_start: None,
             group_end: None,
             append_window: (0.0, f64::INFINITY),
-            inits: Vec::new(),
-            tracks: Vec::new(),
-            segments: Vec::new(),
+            generations: Vec::new(),
+            tracks: HashMap::new(),
             bytes: 0,
             quota,
         }
@@ -131,11 +179,16 @@ impl SourceBufferState {
 
     /// Faixas do último segmento de inicialização.
     pub fn tracks(&self) -> &[TrackInfo] {
-        &self.tracks
+        self.generations.last().map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// Faixa `track` como declarada no segmento de inicialização `generation`.
+    pub fn track_info(&self, generation: usize, track: u32) -> Option<&TrackInfo> {
+        self.generations.get(generation)?.iter().find(|t| t.id == track)
     }
 
     pub fn has_init(&self) -> bool {
-        !self.inits.is_empty()
+        !self.generations.is_empty()
     }
 
     pub fn mode(&self) -> AppendMode {
@@ -186,129 +239,137 @@ impl SourceBufferState {
     /// `appendBuffer` de `incoming` bytes. `false` = não coube
     /// (`QuotaExceededError`).
     pub fn make_room(&mut self, incoming: usize, current_time: f64) -> bool {
-        if self.bytes + incoming <= self.quota {
-            return true;
-        }
-        // Primeiro o que ficou para trás, do mais antigo para o mais novo.
-        let mut order: Vec<usize> = (0..self.segments.len()).collect();
-        order.sort_by(|&a, &b| self.segments[a].start.total_cmp(&self.segments[b].start));
-        let mut drop = HashSet::new();
-        let mut bytes = self.bytes;
-        for &i in &order {
-            if bytes + incoming <= self.quota {
+        // Primeiro o que ficou para trás, de 5 em 5 segundos a partir do início.
+        while self.bytes + incoming > self.quota {
+            let Some(start) = self.earliest_pts() else {
+                break;
+            };
+            let limit = current_time - KEEP_BEHIND;
+            if start >= limit {
                 break;
             }
-            if self.segments[i].end <= current_time - KEEP_BEHIND {
-                drop.insert(i);
-                bytes -= self.segments[i].bytes.len();
-            }
+            self.remove(start, (start + 5.0).min(limit));
         }
-        // Depois o que está longe à frente, do mais distante para o mais perto.
-        for &i in order.iter().rev() {
-            if bytes + incoming <= self.quota {
+        // Depois o que está longe à frente, do fim para perto.
+        while self.bytes + incoming > self.quota {
+            let Some(end) = self.highest_end() else {
+                break;
+            };
+            let limit = current_time + KEEP_AHEAD;
+            if end <= limit {
                 break;
             }
-            if !drop.contains(&i) && self.segments[i].start >= current_time + KEEP_AHEAD {
-                drop.insert(i);
-                bytes -= self.segments[i].bytes.len();
-            }
+            self.remove((end - 5.0).max(limit), f64::INFINITY);
         }
-        let mut index = 0;
-        self.segments.retain(|_| {
-            let keep = !drop.contains(&index);
-            index += 1;
-            keep
-        });
-        self.bytes = bytes;
-        bytes + incoming <= self.quota
+        self.bytes + incoming <= self.quota
     }
 
-    /// Analisa os bytes de `appendBuffer` e devolve o que entregar ao player.
-    pub fn append(&mut self, data: &[u8]) -> Result<Vec<PushSegment>, AppendError> {
-        let mut out = Vec::new();
+    fn earliest_pts(&self) -> Option<f64> {
+        self.tracks
+            .values()
+            .flat_map(|t| t.samples.values().next())
+            .map(|s| s.frame.pts)
+            .reduce(f64::min)
+    }
+
+    /// Analisa os bytes de `appendBuffer`. Devolve quantos quadros entraram.
+    pub fn append(&mut self, data: &[u8]) -> Result<usize, AppendError> {
+        let mut added = 0;
         for parsed in self.parser.append(data)? {
             match parsed {
                 Parsed::Init(init) => {
-                    if !self.tracks.is_empty() && !same_track_layout(&self.tracks, &init.tracks) {
+                    if let Some(previous) = self.generations.last()
+                        && !same_track_layout(previous, &init.tracks)
+                    {
                         return Err(
                             ParseError("novo segmento de inicialização com outras faixas".into()).into(),
                         );
                     }
-                    self.tracks = init.tracks;
-                    let bytes: Arc<[u8]> = init.bytes.into();
-                    self.inits.push(bytes.clone());
-                    out.push(PushSegment::Init(bytes));
+                    for t in &init.tracks {
+                        self.tracks
+                            .entry(t.id)
+                            .or_insert_with(|| TrackBuffer::new(t.kind));
+                    }
+                    self.generations.push(init.tracks);
                 },
                 Parsed::Media(segment) => {
-                    if self.inits.is_empty() {
+                    if self.generations.is_empty() {
                         return Err(ParseError("segmento de mídia antes da inicialização".into()).into());
                     }
-                    if segment.frames.is_empty() {
-                        continue;
-                    }
-                    if self.mode == AppendMode::Sequence {
-                        let first = segment.frames.iter().map(|f| f.pts).fold(f64::INFINITY, f64::min);
-                        let target = self.group_start.take().or(self.group_end).unwrap_or(first);
-                        self.timestamp_offset = target - first;
-                    }
-                    let offset = self.timestamp_offset;
-                    let (win_start, win_end) = self.append_window;
-                    let frames: Vec<Frame> = segment
-                        .frames
-                        .into_iter()
-                        .map(|f| Frame {
-                            pts: f.pts + offset,
-                            dts: f.dts + offset,
-                            ..f
-                        })
-                        .filter(|f| f.pts >= win_start && f.end() <= win_end)
-                        .collect();
-                    if frames.is_empty() {
-                        continue;
-                    }
-                    // Quadros novos substituem os antigos no mesmo intervalo
-                    // (troca de qualidade reenviando o mesmo trecho).
-                    let mut tracks: Vec<u32> = frames.iter().map(|f| f.track).collect();
-                    tracks.sort_unstable();
-                    tracks.dedup();
-                    for &track in &tracks {
-                        let (s, e) = frames
-                            .iter()
-                            .filter(|f| f.track == track)
-                            .fold((f64::INFINITY, f64::NEG_INFINITY), |(s, e), f| {
-                                (s.min(f.pts), e.max(f.end()))
-                            });
-                        self.remove_frames(s, e, Some(track));
-                    }
-                    let bytes: Arc<[u8]> = segment.bytes.into();
-                    let mut stored = Stored {
-                        generation: self.inits.len() - 1,
-                        bytes: bytes.clone(),
-                        offset,
-                        frames,
-                        start: 0.0,
-                        end: 0.0,
-                    };
-                    stored.bounds();
-                    self.group_end = Some(self.group_end.unwrap_or(f64::NEG_INFINITY).max(stored.end));
-                    self.bytes += bytes.len();
-                    let at = self.segments.partition_point(|s| s.start <= stored.start);
-                    self.segments.insert(at, stored);
-                    out.push(PushSegment::Media { bytes, offset });
+                    added += self.add_segment(segment);
                 },
             }
         }
-        Ok(out)
+        Ok(added)
     }
 
-    /// `buffered`: interseção dos intervalos de cada faixa.
+    fn add_segment(&mut self, segment: crate::MediaSegment) -> usize {
+        if segment.frames.is_empty() {
+            return 0;
+        }
+        if self.mode == AppendMode::Sequence {
+            let first = segment.frames.iter().map(|f| f.pts).fold(f64::INFINITY, f64::min);
+            let target = self.group_start.take().or(self.group_end).unwrap_or(first);
+            self.timestamp_offset = target - first;
+        }
+        let offset = self.timestamp_offset;
+        let (win_start, win_end) = self.append_window;
+        let generation = self.generations.len() - 1;
+        let mut by_track: HashMap<u32, Vec<Sample>> = HashMap::new();
+        for (f, range) in segment.frames.into_iter().zip(segment.data) {
+            let frame = Frame {
+                pts: f.pts + offset,
+                dts: f.dts + offset,
+                ..f
+            };
+            if frame.pts < win_start || frame.end() > win_end {
+                continue;
+            }
+            by_track.entry(f.track).or_default().push(Sample {
+                frame,
+                generation,
+                bytes: segment.bytes.clone(),
+                range,
+            });
+        }
+        let mut added = 0;
+        for (track, samples) in by_track {
+            let Some(buffer) = self.tracks.get_mut(&track) else {
+                continue;
+            };
+            // Quadros novos substituem os antigos no mesmo intervalo (troca de
+            // qualidade reenviando o mesmo trecho).
+            let (s, e) = samples
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(s, e), x| {
+                    (s.min(x.frame.pts), e.max(x.frame.end()))
+                });
+            self.bytes -= buffer.remove(s, e);
+            for sample in samples {
+                buffer.max_duration = buffer.max_duration.max(sample.frame.duration);
+                self.bytes += sample.range.len();
+                self.group_end = Some(
+                    self.group_end
+                        .unwrap_or(f64::NEG_INFINITY)
+                        .max(sample.frame.end()),
+                );
+                if let Some(old) = buffer.samples.insert(ns(sample.frame.dts), sample) {
+                    self.bytes -= old.range.len();
+                }
+                added += 1;
+            }
+        }
+        added
+    }
+
+    /// `buffered`: interseção dos intervalos das faixas de áudio e vídeo.
     pub fn buffered(&self) -> TimeRanges {
         let mut result: Option<TimeRanges> = None;
-        for track in &self.tracks {
+        for track in self.tracks.values() {
             if !matches!(track.kind, TrackKind::Video | TrackKind::Audio) {
                 continue;
             }
-            let ranges = self.track_ranges(track.id);
+            let ranges = track.ranges();
             result = Some(match result {
                 None => ranges,
                 Some(r) => r.intersect(&ranges),
@@ -317,125 +378,113 @@ impl SourceBufferState {
         result.unwrap_or_default()
     }
 
-    fn track_ranges(&self, track: u32) -> TimeRanges {
-        let mut ranges = Vec::new();
-        let mut max_duration: f64 = 0.0;
-        for f in self
-            .segments
-            .iter()
-            .flat_map(|s| &s.frames)
-            .filter(|f| f.track == track)
-        {
-            ranges.push((f.pts, f.end()));
-            max_duration = max_duration.max(f.duration);
-        }
-        TimeRanges::from_unsorted(ranges, (2.0 * max_duration).min(MAX_GAP_TOLERANCE))
-    }
-
     /// Fim mais alto entre as faixas (para `duration` e `endOfStream()`).
     pub fn highest_end(&self) -> Option<f64> {
-        self.segments.iter().map(|s| s.end).reduce(f64::max)
+        self.tracks
+            .values()
+            .flat_map(|t| t.samples.values())
+            .map(|s| s.frame.end())
+            .reduce(f64::max)
     }
 
     /// `remove(start, end)`.
     pub fn remove(&mut self, start: f64, end: f64) {
-        self.remove_frames(start, end, None);
+        for track in self.tracks.values_mut() {
+            self.bytes -= track.remove(start, end);
+        }
     }
 
-    fn remove_frames(&mut self, start: f64, end: f64, only: Option<u32>) {
-        let tracks: Vec<u32> = match only {
-            Some(t) => vec![t],
-            None => self.tracks.iter().map(|t| t.id).collect(),
-        };
-        let mut kill: HashSet<(usize, usize)> = HashSet::new();
-        for track in tracks {
-            let mut refs: Vec<(usize, usize)> = Vec::new();
-            for (s, seg) in self.segments.iter().enumerate() {
-                for (i, f) in seg.frames.iter().enumerate() {
-                    if f.track == track {
-                        refs.push((s, i));
-                    }
-                }
-            }
-            refs.sort_by(|a, b| {
-                self.segments[a.0].frames[a.1]
-                    .dts
-                    .total_cmp(&self.segments[b.0].frames[b.1].dts)
-            });
-            // Quadros que dependem de um removido também saem, até o próximo
-            // quadro-chave.
-            let mut cascading = false;
-            for r in refs {
-                let f = &self.segments[r.0].frames[r.1];
-                if f.pts >= start && f.pts < end {
-                    kill.insert(r);
-                    cascading = true;
-                } else if cascading {
-                    if f.keyframe {
-                        cascading = false;
-                    } else {
-                        kill.insert(r);
-                    }
-                }
-            }
-        }
-        if kill.is_empty() {
-            return;
-        }
-        for (s, seg) in self.segments.iter_mut().enumerate() {
-            let mut i = 0;
-            seg.frames.retain(|_| {
-                let keep = !kill.contains(&(s, i));
-                i += 1;
-                keep
-            });
-            if !seg.frames.is_empty() {
-                seg.bounds();
-            }
-        }
-        let mut freed = 0;
-        self.segments.retain(|s| {
-            if s.frames.is_empty() {
-                freed += s.bytes.len();
-            }
-            !s.frames.is_empty()
-        });
-        self.bytes -= freed;
-    }
-
-    /// O que reenviar ao player depois de um seek para `time`: do segmento
-    /// com quadro-chave mais próximo antes de `time` em diante, cada grupo
-    /// precedido do seu segmento de inicialização.
-    pub fn replay_from(&self, time: f64) -> Vec<PushSegment> {
-        if self.segments.is_empty() {
-            return Vec::new();
-        }
-        let video: HashSet<u32> = self
+    /// Ids das faixas de áudio e vídeo.
+    pub fn track_ids(&self) -> Vec<u32> {
+        let mut ids: Vec<u32> = self
             .tracks
             .iter()
-            .filter(|t| t.kind == TrackKind::Video)
-            .map(|t| t.id)
+            .filter(|(_, t)| matches!(t.kind, TrackKind::Video | TrackKind::Audio))
+            .map(|(&id, _)| id)
             .collect();
-        let mut first = self
-            .segments
-            .partition_point(|s| s.start <= time)
-            .saturating_sub(1);
-        while first > 0 && !self.segments[first].starts_with_keyframe(&video) {
-            first -= 1;
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Seek: a próxima entrega de cada faixa começa no quadro-chave certo para
+    /// `time`.
+    pub fn seek(&mut self, time: f64) {
+        for track in self.tracks.values_mut() {
+            track.cursor = Cursor::Seek(time);
         }
-        let mut out = Vec::new();
-        let mut generation = None;
-        for seg in &self.segments[first..] {
-            if generation != Some(seg.generation) {
-                out.push(PushSegment::Init(self.inits[seg.generation].clone()));
-                generation = Some(seg.generation);
-            }
-            out.push(PushSegment::Media {
-                bytes: seg.bytes.clone(),
-                offset: seg.offset,
-            });
+    }
+
+    /// Seek de uma faixa só (cada `appsrc` do player pede o seu).
+    pub fn seek_track(&mut self, track: u32, time: f64) {
+        if let Some(t) = self.tracks.get_mut(&track) {
+            t.cursor = Cursor::Seek(time);
         }
-        out
+    }
+
+    /// Tipo da faixa `track`.
+    pub fn track_kind(&self, track: u32) -> Option<TrackKind> {
+        self.tracks.get(&track).map(|t| t.kind)
+    }
+
+    /// Próximo quadro da faixa para o decodificador, ou `None` se ainda não
+    /// chegou (o player espera um novo `appendBuffer`).
+    pub fn next_sample(&mut self, track: u32) -> Option<Sample> {
+        let buffer = self.tracks.get_mut(&track)?;
+        let tolerance = buffer.gap_tolerance();
+        let sample = match buffer.cursor {
+            Cursor::Seek(time) => {
+                let ranges = buffer.ranges();
+                // Último quadro-chave com pts ≤ time, se o trecho dele chega até
+                // `time`; senão, o primeiro quadro-chave logo depois.
+                let before = buffer
+                    .samples
+                    .values()
+                    .filter(|s| s.frame.keyframe && s.frame.pts <= time + 1e-6)
+                    .max_by(|a, b| a.frame.pts.total_cmp(&b.frame.pts))
+                    .filter(|key| {
+                        ranges
+                            .as_slice()
+                            .iter()
+                            .any(|&(s, e)| key.frame.pts >= s && time < e + tolerance)
+                    });
+                let chosen = before.or_else(|| {
+                    buffer
+                        .samples
+                        .values()
+                        .filter(|s| {
+                            s.frame.keyframe
+                                && s.frame.pts > time
+                                && s.frame.pts <= time + SEEK_FORWARD_TOLERANCE
+                        })
+                        .min_by(|a, b| a.frame.pts.total_cmp(&b.frame.pts))
+                });
+                chosen?.clone()
+            },
+            Cursor::At { dts, end } => {
+                let (_, next) = buffer.samples.range(dts..).next()?;
+                if next.frame.dts - end > tolerance {
+                    return None;
+                }
+                next.clone()
+            },
+        };
+        buffer.cursor = Cursor::At {
+            dts: ns(sample.frame.dts) + 1,
+            end: sample.frame.dts + sample.frame.duration,
+        };
+        Some(sample)
+    }
+
+    /// Se ainda há quadros depois do cursor da faixa (no fim do fluxo, a falta
+    /// deles quer dizer EOS).
+    pub fn has_more(&self, track: u32) -> bool {
+        let Some(buffer) = self.tracks.get(&track) else {
+            return false;
+        };
+        match buffer.cursor {
+            Cursor::Seek(_) => !buffer.samples.is_empty(),
+            Cursor::At { dts, .. } => buffer.samples.range(dts..).next().is_some(),
+        }
     }
 }
 
@@ -457,7 +506,8 @@ mod tests {
         SourceBufferState::new(ContentType::parse(r#"video/mp4; codecs="avc1.4d401f""#).unwrap())
     }
 
-    /// Segmento de 2 s (50 quadros de 40 ms) começando em `start` segundos.
+    /// Segmento de 2 s (50 quadros de 40 ms) começando em `start` segundos;
+    /// só o primeiro é quadro-chave.
     fn two_seconds(start: u64) -> Vec<u8> {
         fragment(1, start * 1_000, 50, 40)
     }
@@ -470,26 +520,33 @@ mod tests {
             .collect()
     }
 
+    fn with(starts: &[u64]) -> SourceBufferState {
+        let mut sb = video_buffer();
+        sb.append(&init(&[(1, true, 1_000)])).unwrap();
+        for &s in starts {
+            sb.append(&two_seconds(s)).unwrap();
+        }
+        sb
+    }
+
     #[test]
     fn appends_and_buffered() {
         let mut sb = video_buffer();
-        let pushed = sb.append(&init(&[(1, true, 1_000)])).unwrap();
-        assert!(matches!(pushed[..], [PushSegment::Init(_)]));
+        assert_eq!(sb.append(&init(&[(1, true, 1_000)])).unwrap(), 0);
         assert!(sb.buffered().is_empty());
-        sb.append(&two_seconds(0)).unwrap();
+        assert_eq!(sb.append(&two_seconds(0)).unwrap(), 50);
         sb.append(&two_seconds(2)).unwrap();
         sb.append(&two_seconds(6)).unwrap();
         assert_eq!(ranges(&sb), vec![(0.0, 4.0), (6.0, 8.0)]);
         assert_eq!(sb.highest_end(), Some(8.0));
+        assert_eq!(sb.buffered_bytes(), 150 * 2);
     }
 
     #[test]
     fn timestamp_offset_and_append_window() {
-        let mut sb = video_buffer();
-        sb.append(&init(&[(1, true, 1_000)])).unwrap();
+        let mut sb = with(&[]);
         sb.set_timestamp_offset(10.0);
-        let pushed = sb.append(&two_seconds(0)).unwrap();
-        assert!(matches!(pushed[..], [PushSegment::Media { offset, .. }] if offset == 10.0));
+        sb.append(&two_seconds(0)).unwrap();
         assert_eq!(ranges(&sb), vec![(10.0, 12.0)]);
         sb.set_timestamp_offset(0.0);
         sb.set_append_window(0.0, 1.0);
@@ -499,85 +556,82 @@ mod tests {
 
     #[test]
     fn sequence_mode_is_contiguous() {
-        let mut sb = video_buffer();
-        sb.append(&init(&[(1, true, 1_000)])).unwrap();
+        let mut sb = with(&[]);
         sb.set_mode(AppendMode::Sequence);
         sb.append(&two_seconds(50)).unwrap();
         sb.append(&two_seconds(7)).unwrap();
         assert_eq!(ranges(&sb), vec![(50.0, 54.0)]);
+        assert!((sb.timestamp_offset() - 45.0).abs() < 1e-9);
     }
 
     #[test]
     fn remove_cascades_to_next_keyframe() {
-        let mut sb = video_buffer();
-        sb.append(&init(&[(1, true, 1_000)])).unwrap();
-        for s in [0, 2, 4] {
-            sb.append(&two_seconds(s)).unwrap();
-        }
+        let mut sb = with(&[0, 2, 4]);
         // Tirar 2.5–3 s leva até o próximo quadro-chave (4 s); o quadro que
         // começa em 2.48 s fica e vai até 2.52 s.
         sb.remove(2.5, 3.0);
         assert_eq!(ranges(&sb), vec![(0.0, 2.52), (4.0, 6.0)]);
-        let before = sb.buffered_bytes();
         sb.remove(0.0, 2.5);
-        assert!(sb.buffered_bytes() < before, "segmentos vazios liberam memória");
         assert_eq!(ranges(&sb), vec![(4.0, 6.0)]);
+        assert_eq!(sb.buffered_bytes(), 50 * 2);
     }
 
     #[test]
     fn overlapping_append_replaces() {
-        let mut sb = video_buffer();
-        sb.append(&init(&[(1, true, 1_000)])).unwrap();
-        sb.append(&two_seconds(0)).unwrap();
-        sb.append(&two_seconds(2)).unwrap();
+        let mut sb = with(&[0, 2]);
         let size = sb.buffered_bytes();
         sb.append(&two_seconds(2)).unwrap();
-        assert_eq!(sb.buffered_bytes(), size, "o segmento antigo saiu");
+        assert_eq!(sb.buffered_bytes(), size, "o trecho antigo saiu");
         assert_eq!(ranges(&sb), vec![(0.0, 4.0)]);
     }
 
     #[test]
-    fn quota_evicts_played_segments() {
-        let mut sb = video_buffer();
-        sb.append(&init(&[(1, true, 1_000)])).unwrap();
-        for s in (0..40).step_by(2) {
-            sb.append(&two_seconds(s)).unwrap();
-        }
-        let segment = sb.buffered_bytes() / 20;
+    fn quota_evicts_played_ranges() {
+        let starts: Vec<u64> = (0..40).step_by(2).collect();
+        let mut sb = with(&starts);
+        let per_segment = sb.buffered_bytes() / 20;
         sb.set_quota(sb.buffered_bytes());
-        // Na posição 30 s: sai o que acabou antes de 20 s.
-        assert!(sb.make_room(segment * 3, 30.0));
-        assert_eq!(ranges(&sb)[0].0, 6.0);
+        // Na posição 30 s: sai o que começou antes de 20 s, aos poucos.
+        assert!(sb.make_room(per_segment * 3, 30.0));
+        assert!(ranges(&sb)[0].0 > 0.0);
         // Nada mais pode sair perto da posição atual.
         sb.set_quota(0);
         assert!(!sb.make_room(1, 30.0));
     }
 
     #[test]
-    fn replay_after_seek() {
-        let mut sb = video_buffer();
-        sb.append(&init(&[(1, true, 1_000)])).unwrap();
-        for s in [0, 2, 4] {
-            sb.append(&two_seconds(s)).unwrap();
+    fn feeding_follows_seeks_and_waits_for_gaps() {
+        let mut sb = with(&[0, 2, 6]);
+        // Do começo: o primeiro quadro é o de 0 s, em ordem.
+        let first = sb.next_sample(1).unwrap();
+        assert_eq!(first.frame.pts, 0.0);
+        assert_eq!(first.data(), &[1, 0]);
+        assert_eq!(sb.next_sample(1).unwrap().frame.pts, 0.04);
+        // Seek para 3 s: volta ao quadro-chave de 2 s.
+        sb.seek(3.0);
+        let key = sb.next_sample(1).unwrap();
+        assert_eq!(key.frame.pts, 2.0);
+        assert!(key.frame.keyframe);
+        let mut last = key.frame.pts;
+        while let Some(s) = sb.next_sample(1) {
+            last = s.frame.pts;
         }
-        let replay = sb.replay_from(3.0);
-        assert_eq!(replay.len(), 3, "init + segmentos de 2 s e 4 s");
-        assert!(matches!(replay[0], PushSegment::Init(_)));
-        // Nova inicialização no meio: cada grupo leva a sua.
-        sb.append(&init(&[(1, true, 1_000)])).unwrap();
-        sb.append(&two_seconds(6)).unwrap();
-        let replay = sb.replay_from(5.0);
-        let inits = replay
-            .iter()
-            .filter(|p| matches!(p, PushSegment::Init(_)))
-            .count();
-        assert_eq!(inits, 2);
+        // Parou no buraco de 4 s a 6 s.
+        assert!((last - 3.96).abs() < 1e-9);
+        assert!(sb.has_more(1));
+        // O buraco é preenchido: a entrega continua.
+        sb.append(&two_seconds(4)).unwrap();
+        assert_eq!(sb.next_sample(1).unwrap().frame.pts, 4.0);
+        // Seek para um trecho que não existe: espera.
+        sb.seek(20.0);
+        assert!(sb.next_sample(1).is_none());
+        sb.append(&two_seconds(20)).unwrap();
+        assert_eq!(sb.next_sample(1).unwrap().frame.pts, 20.0);
     }
 
     #[test]
     fn init_with_other_tracks_is_an_error() {
-        let mut sb = video_buffer();
-        sb.append(&init(&[(1, true, 1_000)])).unwrap();
+        let mut sb = with(&[]);
         assert!(sb.append(&init(&[(1, true, 1_000), (2, false, 48_000)])).is_err());
     }
 }

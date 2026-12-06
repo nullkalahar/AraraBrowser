@@ -7,21 +7,29 @@
 //! - [`SegmentParser`]: separa os bytes de `appendBuffer` em segmentos de
 //!   inicialização e de mídia (fMP4 e WebM) e extrai o tempo de cada quadro,
 //!   mesmo quando um segmento chega dividido em vários `appendBuffer`;
-//! - [`SourceBufferState`]: guarda os segmentos de um `SourceBuffer`, calcula
-//!   `buffered`, aplica `timestampOffset` e o modo `sequence`, faz `remove()`,
-//!   libera memória pela cota e devolve o que reenviar ao player num seek.
+//! - [`SourceBufferState`]: guarda os quadros de cada faixa de um
+//!   `SourceBuffer`, calcula `buffered`, aplica `timestampOffset` e o modo
+//!   `sequence`, faz `remove()`, libera memória pela cota e entrega ao player,
+//!   em ordem de decodificação, os quadros a partir de um seek.
 //!
-//! Os bytes vão ao GStreamer como estão (o demuxer do GStreamer decodifica);
-//! a análise aqui só serve para o tempo e para o que a especificação expõe ao
-//! JavaScript.
+//! O demultiplexador é este crate, como no MSE do WebKit: o GStreamer recebe
+//! quadros prontos (com tempo, flag de quadro-chave e a configuração do codec
+//! nas caps) por um `appsrc` por faixa (módulo `gst`, feature `gstreamer`).
+//! Assim seek, `remove()` e `timestampOffset` ficam sob controle do MSE, e não
+//! de um demuxer que espera um arquivo contínuo.
+
+use std::ops::Range;
+use std::sync::Arc;
 
 mod buffer;
+#[cfg(feature = "gstreamer")]
+pub mod gst;
 mod mime;
 mod mp4;
 mod ranges;
 mod webm;
 
-pub use buffer::{AppendError, AppendMode, PushSegment, SourceBufferState};
+pub use buffer::{AppendError, AppendMode, Sample, SourceBufferState};
 pub use mime::{CodecFamily, Container, ContentType};
 pub use ranges::TimeRanges;
 
@@ -33,6 +41,7 @@ pub struct TrackInfo {
     /// Código do formato no contêiner: `avc1`, `mp4a`, `vp09` (MP4) ou
     /// `V_VP9`, `A_OPUS` (WebM).
     pub codec: String,
+    pub config: CodecConfig,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,11 +52,22 @@ pub enum TrackKind {
     Other,
 }
 
-/// Segmento de inicialização: os bytes exatos a entregar ao demuxer antes
-/// dos segmentos de mídia, e as faixas que ele declara.
+/// O que o decodificador precisa saber antes do primeiro quadro.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CodecConfig {
+    /// Configuração do codec: `avcC`, `hvcC`, `av1C`, o AudioSpecificConfig
+    /// do AAC, o `OpusHead` (convertido do `dOps` no MP4) ou os cabeçalhos
+    /// do Vorbis (laços Xiph, como no `CodecPrivate` do WebM).
+    pub private: Option<Vec<u8>>,
+    pub width: u32,
+    pub height: u32,
+    pub channels: u32,
+    pub sample_rate: u32,
+}
+
+/// Segmento de inicialização: as faixas que ele declara.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InitSegment {
-    pub bytes: Vec<u8>,
     pub tracks: Vec<TrackInfo>,
 }
 
@@ -69,12 +89,13 @@ impl Frame {
     }
 }
 
-/// Segmento de mídia completo: bytes que o demuxer entende sozinhos depois
-/// do segmento de inicialização (`moof`+`mdat`, ou um `Cluster`).
+/// Segmento de mídia completo (`moof`+`mdat`, ou um `Cluster` ou parte
+/// dele): os quadros e onde estão os bytes de cada um em `bytes`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MediaSegment {
-    pub bytes: Vec<u8>,
+    pub bytes: Arc<[u8]>,
     pub frames: Vec<Frame>,
+    pub data: Vec<Range<usize>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

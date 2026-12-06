@@ -6,9 +6,17 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# Sem dependências: o crate é usado pelo `servo-script` modificado
-# (patches/servo-script) e precisa compilar rápido e sozinho.
+# Sem a feature `gstreamer`, nenhuma dependência: a análise e o estado do
+# SourceBuffer compilam e testam sem GStreamer instalado. O
+# `servo-media-gstreamer` modificado (patches/) liga a feature para a fonte
+# `araramsesrc`; as versões são as mesmas que ele usa.
+[features]
+gstreamer = ["dep:glib", "dep:gstreamer", "dep:gstreamer-app"]
+
 [dependencies]
+glib = { version = "0.22", optional = true }
+gstreamer = { version = "0.25", optional = true, features = ["v1_18"] }
+gstreamer-app = { version = "0.25", optional = true }
 
 [lints]
 workspace = true
