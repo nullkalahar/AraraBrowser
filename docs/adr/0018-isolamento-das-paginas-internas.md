@@ -29,6 +29,10 @@ No `ProtocolHandler` (`crates/arara-app/src/protocol.rs`,
 - O que continua acessível por `fetch` a contextos opacos: rotas que exigem o
   token (`ui/cmd`, `ui/suggest`, ações) e `newtab/resolve`, que só classifica
   texto.
+- **Uma carga recusada é um erro de rede**, não uma resposta 403. Assim o
+  `fetch()` do site rejeita sem ver corpo, status nem cabeçalhos. Com o 403,
+  o site lia o corpo "proibido": a falha apareceu no CI de 06/12/2026 e foi
+  corrigida no mesmo dia.
 
 ## Verificação
 - Teste de unidade da regra.

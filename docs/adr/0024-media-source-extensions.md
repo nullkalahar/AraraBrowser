@@ -53,9 +53,25 @@ O MSE segue o modelo do WebKit: o navegador analisa os segmentos e entrega
   - um pipeline sem janela que toca fMP4 e WebM até o EOS e faz seek
     (`cargo test -p arara-mse --features gstreamer`, no CI do Linux);
   - E2E `tests/pages/media/mse.html` (`tests/e2e/media.sh`): dois
-    `SourceBuffer` fMP4 e um WebM, com `buffered`, play, seek e `ended`;
+    `SourceBuffer` fMP4 e um WebM, com `buffered`, play, seek e `ended`. O
+    WebM de teste é gerado sem `-dash 1`, porque o muxer do ffmpeg só aceita
+    uma faixa nesse modo; os Clusters começam num quadro-chave a cada 1 s;
   - no noturno, `tools/video_sites.py` registra se YouTube, Twitch e Vimeo
     tocam. Só informa, sem derrubar o noturno.
+
+## Resultado no CI
+Em 06/12/2026 (execuções 47676698632 e 47680918108, Linux sob xvfb), passaram:
+- os testes do `arara-mse` com GStreamer: fMP4 e WebM tocam até o EOS, com
+  seek;
+- o E2E `mse.html`: `isTypeSupported`, `buffered` até 4 s, play, seek para
+  2,5 s e `ended`, nos dois formatos.
+
+A execução 47680918108 (commit a3ad57a) ficou verde nos 7 jobs: Núcleo e
+Navegador em Linux, macOS e Windows, e a cadeia de suprimentos.
+
+No macOS e no Windows o navegador compila com o MSE, mas o E2E de mídia roda
+só no Linux. O YouTube real ainda não foi testado: o noturno
+(`tools/video_sites.py`) é que vai registrar se ele toca.
 
 ## O que falta (conhecido)
 - `SourceBuffer.changeType()` (responde `NotSupportedError`) e o modo

@@ -12,6 +12,15 @@ Primeira beta pública (em preparação).
   Reels): `MediaSource`, `SourceBuffer` e `URL.createObjectURL(mediaSource)`,
   com fMP4 (H.264, AAC) e WebM (VP8, VP9, Opus, Vorbis). Ver ADR 0024.
 
+### Correções
+- Uma página da web conseguia ler o texto da recusa ("proibido") ao pedir
+  uma página interna `arara://` por `fetch()`. Agora a recusa é um erro de
+  rede, sem corpo nem status (ADR 0018).
+- O áudio e o vídeo tocam sem gravar o arquivo temporário de download
+  progressivo, que a sandbox do processo de conteúdo proíbe no Linux.
+- O pacote do Windows voltou a ser gerado: o `tools/gst_bundle.py` lia na
+  ordem errada os campos das seções dos executáveis.
+
 ### Limitações conhecidas
 - **Spotify, Netflix, Deezer, Globoplay e outros serviços com DRM não
   tocam.** Eles exigem o Widevine, um módulo do Google licenciado só por

@@ -4,6 +4,10 @@ Cópias de crates publicados do Servo com correções que ainda não estão
 upstream (ADR 0001). Ao atualizar o Servo, refaça cada patch sobre a versão
 nova ou remova-o se a correção já tiver entrado.
 
+Toda cópia leva `publish = false` no `Cargo.toml`: ela nunca vai para o
+crates.io. Sem isso, o `cargo deny` recusa as que dependem de crates do Arara
+por caminho (`arara-mse`).
+
 | Crate | Versão | Arquivo | Correção |
 |---|---|---|---|
 | `servo-media-gstreamer` | 0.8.0 | `player.rs`, `Cargo.toml` | Media Source Extensions (ADR 0024): com `StreamType::MediaSource`, o `playbin3` usa a fonte `araramsesrc` do `arara-mse` (URI `servomse://`, um `appsrc` por faixa), e os comandos `mse_*` da trait `Player` chegam a ela. Seek e taxa de reprodução valem também para esse tipo. Sem download progressivo (`flags` `download` do `playbin3`): ele grava um arquivo temporário em `~/.cache`, que a sandbox do processo de conteúdo proíbe (ADR 0023). |
