@@ -13,6 +13,12 @@ Primeira beta pública (em preparação).
   com fMP4 (H.264, AAC) e WebM (VP8, VP9, Opus, Vorbis). Ver ADR 0024.
 
 ### Correções
+- A barra de endereço não cresce mais com endereços longos: antes ela
+  empurrava os botões da direita para fora da janela.
+- Windows: abrir o Arara não abre mais uma janela de console junto.
+- Novo ícone, no estilo do ecossistema Arara (`packaging/icons/arara.svg`):
+  no `.exe`, na janela e na barra de tarefas, no MSIX, no `.app` e nos pacotes
+  do Linux.
 - Uma página da web conseguia ler o texto da recusa ("proibido") ao pedir
   uma página interna `arara://` por `fetch()`. Agora a recusa é um erro de
   rede, sem corpo nem status (ADR 0018).

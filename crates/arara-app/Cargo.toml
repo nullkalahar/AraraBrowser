@@ -35,6 +35,8 @@ serde_json.workspace = true
 http = "1"
 getrandom = "0.3"
 keyboard-types = "0.8"
+# Ícone da janela (PNG embutido); a mesma versão que o motor já usa.
+png = "0.18"
 
 [features]
 # Áudio e vídeo (GStreamer); ligada no CI e nos pacotes (ADR 0023).

@@ -7,6 +7,11 @@
 //! administradores), `--devtools`, `--webdriver [PORTA]`, `--script`,
 //! `--screenshot`, `--download-dir`.
 
+// No Windows, o build de lançamento é um app gráfico: abrir o Arara não cria
+// uma janela de console. Os logs continuam saindo quando a saída é
+// redirecionada (CI, `arara.exe > log.txt`).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod automation;
 mod browser;
 mod crash_upload;
@@ -344,6 +349,7 @@ impl App {
         let display_handle = event_loop.display_handle().map_err(|e| e.to_string())?;
         let attributes = Window::default_attributes()
             .with_title("Arara")
+            .with_window_icon(window_icon())
             .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 820.0))
             .with_min_inner_size(winit::dpi::LogicalSize::new(480.0, 320.0));
         let window = Rc::new(event_loop.create_window(attributes).map_err(|e| e.to_string())?);
@@ -690,6 +696,22 @@ fn main() {
 }
 
 /// Pasta temporária da janela privativa do processo `pid`.
+/// Ícone da janela (barra de título e de tarefas no Windows e no X11; o
+/// macOS usa o do pacote). Mesmo desenho de `packaging/icons/arara.svg`.
+fn window_icon() -> Option<winit::window::Icon> {
+    let decoder = png::Decoder::new(std::io::Cursor::new(
+        &include_bytes!("../../../packaging/icons/arara-64.png")[..],
+    ));
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+        return None;
+    }
+    buf.truncate(info.buffer_size());
+    winit::window::Icon::from_rgba(buf, info.width, info.height).ok()
+}
+
 fn private_dir(pid: u32) -> PathBuf {
     std::env::temp_dir().join(format!("arara-privativo-{pid}"))
 }
@@ -738,6 +760,14 @@ fn tracing_subscriber_init() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icone_da_janela_carrega() {
+        assert!(
+            window_icon().is_some(),
+            "packaging/icons/arara-64.png precisa ser RGBA de 8 bits"
+        );
+    }
 
     #[test]
     fn parses_args() {

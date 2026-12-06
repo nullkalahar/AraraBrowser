@@ -330,6 +330,7 @@ dependencies = [
  "getrandom 0.3.4",
  "http",
  "keyboard-types",
+ "png",
  "rustls",
  "serde",
  "serde_json",

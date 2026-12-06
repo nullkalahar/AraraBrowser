@@ -62,11 +62,13 @@
   }
   .btn:hover:not(:disabled) { background: var(--bg); }
   .btn:disabled { color: #b8bdc6; }
+  /* min-width: 0 e border-box: sem isso o campo cresce com o tamanho do
+     endereço e empurra os botões para fora da janela. */
   #omni {
-    position: relative; flex: 1; height: 34px;
+    position: relative; flex: 1 1 0; min-width: 0; height: 34px;
   }
   #url {
-    width: 100%; height: 34px; padding: 0 14px 0 34px; border-radius: 17px;
+    box-sizing: border-box; display: block; width: 100%; min-width: 0; height: 34px; text-overflow: ellipsis; padding: 0 14px 0 34px; border-radius: 17px;
     border: 1px solid transparent; background: var(--bg); color: var(--text);
     font: inherit; font-size: 14px; outline: none; user-select: text;
   }
