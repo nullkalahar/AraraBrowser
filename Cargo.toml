@@ -64,5 +64,7 @@ panic = "abort"
 servo-media-gstreamer = { path = "patches/servo-media-gstreamer" }
 servo-media-player = { path = "patches/servo-media-player" }
 servo-net = { path = "patches/servo-net" }
+servo-script = { path = "patches/servo-script" }
+servo-script-bindings = { path = "patches/servo-script-bindings" }
 servo-webdriver-server = { path = "patches/servo-webdriver-server" }
 servo-webgl = { path = "patches/servo-webgl" }
