@@ -140,39 +140,58 @@ def pe_imports(path):
     """DLLs importadas por um PE (tabela de imports e de imports atrasados)."""
     with open(path, "rb") as fh:
         data = fh.read()
+    if len(data) < 0x40:
+        return []
     (pe,) = struct.unpack_from("<I", data, 0x3C)
     if data[pe:pe + 4] != b"PE\0\0":
         return []
     nsec, opt_size = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
     opt = pe + 24
     magic = struct.unpack_from("<H", data, opt)[0]
+    if magic == 0x20B:
+        (image_base,) = struct.unpack_from("<Q", data, opt + 24)
+    else:
+        (image_base,) = struct.unpack_from("<I", data, opt + 28)
     dd = opt + (112 if magic == 0x20B else 96)
     sections = []
     sec = opt + opt_size
     for i in range(nsec):
-        va, vsize, raw_size, raw = struct.unpack_from("<IIII", data, sec + i * 40 + 8)
-        sections.append((va, max(vsize, raw_size), raw))
+        # Cabeçalho de seção: VirtualSize, VirtualAddress, SizeOfRawData, PointerToRawData.
+        vsize, va, raw_size, raw = struct.unpack_from("<IIII", data, sec + i * 40 + 8)
+        sections.append((va, vsize, raw_size, raw))
 
     def off(rva):
-        for va, size, raw in sections:
-            if va <= rva < va + size:
+        # Só o que está no arquivo: a parte virtual além de SizeOfRawData
+        # (zeros na memória) não tem bytes para ler.
+        for va, vsize, raw_size, raw in sections:
+            if va <= rva < va + max(vsize, raw_size) and rva - va < raw_size:
                 return rva - va + raw
         return None
 
     def cstr(o):
-        return data[o:data.index(b"\0", o)].decode("ascii", "replace")
+        end = data.find(b"\0", o)
+        if end < 0:
+            return None
+        return data[o:end].decode("ascii", "replace")
 
     names = []
-    for index, stride, name_at in ((1, 20, 12), (13, 32, 4)):
+    # (diretório, tamanho do descritor, posição do nome, é de imports atrasados)
+    for index, stride, name_at, delayed in ((1, 20, 12, False), (13, 32, 4, True)):
         rva, size = struct.unpack_from("<II", data, dd + index * 8)
         o = off(rva) if rva else None
         while o is not None and o + stride <= len(data):
             name_rva = struct.unpack_from("<I", data, o + name_at)[0]
             if name_rva == 0:
                 break
-            no = off(name_rva)
+            # Descritor de imports atrasados no formato antigo (atributo 0):
+            # o nome vem como endereço virtual, não RVA.
+            if delayed and not struct.unpack_from("<I", data, o)[0] & 1:
+                name_rva -= image_base
+            no = off(name_rva) if name_rva > 0 else None
             if no is not None:
-                names.append(cstr(no))
+                name = cstr(no)
+                if name:
+                    names.append(name)
             o += stride
     return names
 
