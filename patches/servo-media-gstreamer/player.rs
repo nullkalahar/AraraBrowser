@@ -546,8 +546,13 @@ impl GStreamerPlayer {
         let signal_adapter = gstreamer_play::PlaySignalAdapter::new_sync_emit(&player);
         let pipeline = player.pipeline();
 
+        // Arara (ADR 0023): sem download progressivo. Ele grava um arquivo
+        // temporário em ~/.cache, que a sandbox do processo de conteúdo não
+        // deixa criar ("Could not create temp file": o vídeo não tocava).
+        const DOWNLOAD_BUFFERING: bool = false;
         // FIXME(#282): The progressive downloading breaks playback on Windows and Android.
-        if !cfg!(any(target_os = "windows", target_os = "android")) &&
+        if DOWNLOAD_BUFFERING &&
+            !cfg!(any(target_os = "windows", target_os = "android")) &&
             self.download_buffering_enabled.load(Ordering::Relaxed)
         {
             // Set player to perform progressive downloading. This will make the
