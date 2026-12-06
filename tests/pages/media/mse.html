@@ -1,0 +1,70 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Arara MSE</title>
+<!-- E2E de Media Source Extensions (ADR 0024), como os players de sites:
+     baixa os segmentos com fetch e os entrega por SourceBuffer.appendBuffer.
+     - #mp4: dois SourceBuffer (vídeo H.264 e áudio AAC em fMP4 separados);
+     - #webm: um SourceBuffer com VP9 + Opus.
+     Os arquivos são gerados pelo tests/e2e/media.sh com o ffmpeg. -->
+<style>video { width: 320px; height: 240px; background: #222; }</style>
+<video id="mp4" muted playsinline></video>
+<video id="webm" muted playsinline></video>
+<script>
+"use strict";
+window.mse = { log: [], ready: {}, errors: [] };
+
+function log(msg) {
+  window.mse.log.push(msg);
+}
+
+function appendAll(buffer, bytes) {
+  return new Promise((resolve, reject) => {
+    buffer.addEventListener("updateend", () => resolve(), { once: true });
+    buffer.addEventListener("error", () => reject(new Error("erro no appendBuffer")), { once: true });
+    buffer.appendBuffer(bytes);
+  });
+}
+
+async function load(id, tracks) {
+  const video = document.getElementById(id);
+  const source = new MediaSource();
+  video.src = URL.createObjectURL(source);
+  await new Promise(r => source.addEventListener("sourceopen", r, { once: true }));
+  log(id + ": sourceopen");
+  const buffers = tracks.map(([mime]) => source.addSourceBuffer(mime));
+  const files = await Promise.all(tracks.map(([, url]) =>
+    fetch(url).then(r => r.arrayBuffer())));
+  // Como os players reais: primeiro o início, depois o resto, em dois appends
+  // por SourceBuffer.
+  for (let i = 0; i < buffers.length; i++) {
+    const bytes = new Uint8Array(files[i]);
+    const half = Math.floor(bytes.length / 2);
+    await appendAll(buffers[i], bytes.subarray(0, half));
+    await appendAll(buffers[i], bytes.subarray(half));
+    const b = buffers[i].buffered;
+    log(id + ": buffer " + i + " = " + (b.length ? b.start(0).toFixed(2) + "-" + b.end(b.length - 1).toFixed(2) : "vazio"));
+  }
+  source.endOfStream();
+  log(id + ": endOfStream, duration=" + source.duration.toFixed(2));
+  window.mse.ready[id] = true;
+}
+
+window.mse.supported = [
+  'video/mp4; codecs="avc1.42E01E"',
+  'audio/mp4; codecs="mp4a.40.2"',
+  'video/webm; codecs="vp9, opus"',
+  'video/webm; codecs="vp09.00.10.08"',
+].map(t => [t, typeof MediaSource !== "undefined" && MediaSource.isTypeSupported(t)]);
+
+if (typeof MediaSource === "undefined") {
+  window.mse.errors.push("MediaSource não existe");
+} else {
+  load("mp4", [
+    ['video/mp4; codecs="avc1.42E01E"', "mse-video.mp4"],
+    ['audio/mp4; codecs="mp4a.40.2"', "mse-audio.mp4"],
+  ]).catch(e => window.mse.errors.push("mp4: " + e));
+  load("webm", [
+    ['video/webm; codecs="vp9, opus"', "mse-vp9-opus.webm"],
+  ]).catch(e => window.mse.errors.push("webm: " + e));
+}
+</script>

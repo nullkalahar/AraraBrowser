@@ -31,12 +31,12 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy -p arara-core -p arara-net -p arara-storage -p arara-privacy -p arara-shield -p arara-update -p arara-sandbox -p arara-download -p arara-collector -p arara-platform --all-targets -- -D warnings
+      - run: cargo clippy -p arara-core -p arara-net -p arara-storage -p arara-privacy -p arara-shield -p arara-update -p arara-sandbox -p arara-download -p arara-collector -p arara-platform -p arara-mse --all-targets -- -D warnings
       # O Ubuntu 24.04 bloqueia user namespaces sem privilégio por AppArmor;
       # liberando, o teste `namespaces` exercita o estágio 2 de verdade.
       - if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-      - run: cargo test -p arara-core -p arara-net -p arara-storage -p arara-privacy -p arara-shield -p arara-update -p arara-sandbox -p arara-download -p arara-collector -p arara-platform
+      - run: cargo test -p arara-core -p arara-net -p arara-storage -p arara-privacy -p arara-shield -p arara-update -p arara-sandbox -p arara-download -p arara-collector -p arara-platform -p arara-mse
 
   # Navegador completo (inclui o Servo): build, testes e captura de tela.
   browser:
@@ -114,6 +114,11 @@ jobs:
           $PY -I tools/third_party_notices.py --check
       - run: cargo build -p arara-app --release --features media
       - run: cargo test -p arara-app --release --features media
+      # Media Source Extensions (ADR 0024): análise dos segmentos e a fonte
+      # araramsesrc tocando fMP4 e WebM num pipeline sem janela.
+      - name: Media Source (arara-mse com GStreamer)
+        if: runner.os == 'Linux'
+        run: cargo test -p arara-mse --release --features gstreamer -- --test-threads=1
       - name: Teste de fumaça com captura
         if: runner.os == 'Linux'
         run: |
@@ -123,7 +128,7 @@ jobs:
       - name: Roteiros de ponta a ponta
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1280x900x24" tests/e2e/run.sh ./target/release/arara
-      - name: Áudio e vídeo (MP4/H.264 e WebM/VP9, Linux sob xvfb)
+      - name: Áudio e vídeo (MP4/H.264, WebM/VP9 e MSE, Linux sob xvfb)
         if: runner.os == 'Linux'
         run: |
           pulseaudio --start --exit-idle-time=-1 || echo "sem pulseaudio: segue sem saída de som"
