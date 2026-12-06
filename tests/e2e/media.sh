@@ -22,7 +22,9 @@ ffmpeg -v error -y -f lavfi -i testsrc2=size=320x240:rate=30:duration=4 \
   -c:v libvpx-vp9 -b:v 200k -deadline realtime -c:a libopus -b:a 48k \
   "$DIR/vp9-opus.webm"
 # MSE: fMP4 de vídeo e de áudio separados (como o YouTube) e um WebM com as
-# duas faixas, todos com um quadro-chave por segundo.
+# duas faixas, todos com um quadro-chave por segundo. (O `-dash 1` do WebM
+# só aceita uma faixa por arquivo; sem ele, o muxer abre um Cluster a cada
+# quadro-chave depois de 1 s.)
 ffmpeg -v error -y -f lavfi -i testsrc2=size=320x240:rate=30:duration=4 \
   -c:v libx264 -pix_fmt yuv420p -profile:v baseline -g 30 \
   -movflags frag_keyframe+empty_moov+default_base_moof "$DIR/mse-video.mp4"
@@ -32,7 +34,7 @@ ffmpeg -v error -y -f lavfi -i sine=frequency=440:duration=4 \
 ffmpeg -v error -y -f lavfi -i testsrc2=size=320x240:rate=30:duration=4 \
   -f lavfi -i sine=frequency=440:duration=4 \
   -c:v libvpx-vp9 -b:v 200k -deadline realtime -g 30 -c:a libopus -b:a 48k \
-  -f webm -dash 1 "$DIR/mse-vp9-opus.webm"
+  -f webm -cluster_time_limit 1000 "$DIR/mse-vp9-opus.webm"
 
 (cd "$DIR" && exec python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1) &
 SERVER=$!
