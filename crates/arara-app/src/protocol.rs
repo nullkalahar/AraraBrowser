@@ -925,15 +925,18 @@ impl ProtocolHandler for AraraProtocol {
         };
         let who = initiator(request);
         let host = url.host_str().unwrap_or("");
-        let reply = if internal_load_allowed(host, who, kind) {
-            self.handle(&url, is_document)
-        } else {
+        if !internal_load_allowed(host, who, kind) {
             tracing::warn!(
                 "página interna recusada: {host}{} ({who:?}, {kind:?})",
                 url.path()
             );
-            Reply::forbidden()
-        };
+            // Erro de rede, e não uma resposta 403: um `fetch()` de site
+            // rejeita sem ler corpo, status ou cabeçalhos (ADR 0018).
+            return Box::pin(std::future::ready(Response::network_error(
+                NetworkError::ResourceLoadError("página interna recusada".into()),
+            )));
+        }
+        let reply = self.handle(&url, is_document);
 
         let response = if reply.status == 404 {
             Response::network_error(NetworkError::ResourceLoadError(
