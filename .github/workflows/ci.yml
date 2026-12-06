@@ -52,6 +52,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: servo
+      # A imagem do Ubuntu vem com ~14 GB livres; build do Servo, testes e
+      # Flatpak não cabem juntos. Remove SDKs que o Arara não usa (~20 GB).
+      - name: Liberar disco (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          df -h /
       - name: Dependências de sistema (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -59,9 +69,29 @@ jobs:
           sudo apt-get install -y libx11-dev libxkbcommon-dev libxkbcommon-x11-0 libxcursor-dev libxrandr-dev \
             libxi-dev libegl1-mesa-dev libgl1-mesa-dri libfontconfig1-dev libfreetype6-dev \
             libharfbuzz-dev xvfb clang libclang-dev
+          # Mídia (ADR 0023): GStreamer do sistema; ffmpeg gera os vídeos do
+          # E2E; pulseaudio dá um servidor de som (sem placa) ao xvfb.
+          sudo apt-get install -y $(tools/gstreamer.sh --deps-apt) ffmpeg pulseaudio
           # O bindgen (mozangle) precisa do libclang da mesma versão dos headers
           # do clang instalado; a imagem traz outros LLVM.
           echo "LIBCLANG_PATH=$(dirname "$(readlink -f "$(command -v clang)")")/../lib" >> "$GITHUB_ENV"
+      # GStreamer oficial extraído (sem instalar) em .toolchain/gstreamer. Os
+      # pacotes baixados (SHA-256 conferido) ficam em cache; extrair é rápido.
+      - name: Cache do GStreamer (macOS/Windows)
+        if: runner.os != 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: .toolchain/downloads
+          key: gstreamer-dl-${{ runner.os }}-${{ hashFiles('tools/gstreamer.sh', 'tools/gstreamer.ps1') }}
+      - name: GStreamer (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          tools/gstreamer.sh
+          tools/gstreamer.sh --github-env >> "$GITHUB_ENV"
+      - name: GStreamer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tools/gstreamer.ps1
       # A STL do Visual Studio da imagem exige um Clang mais novo que o da
       # imagem; o bindgen só lê os headers para gerar tipos, então a checagem
       # de versão pode ser desligada (define oficial da Microsoft).
@@ -82,8 +112,8 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Windows ]; then PY=python; else PY=python3; fi
           $PY -I tools/third_party_notices.py --check
-      - run: cargo build -p arara-app --release
-      - run: cargo test -p arara-app --release
+      - run: cargo build -p arara-app --release --features media
+      - run: cargo test -p arara-app --release --features media
       - name: Teste de fumaça com captura
         if: runner.os == 'Linux'
         run: |
@@ -93,6 +123,11 @@ jobs:
       - name: Roteiros de ponta a ponta
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1280x900x24" tests/e2e/run.sh ./target/release/arara
+      - name: Áudio e vídeo (MP4/H.264 e WebM/VP9, Linux sob xvfb)
+        if: runner.os == 'Linux'
+        run: |
+          pulseaudio --start --exit-idle-time=-1 || echo "sem pulseaudio: segue sem saída de som"
+          xvfb-run -a -s "-screen 0 1280x900x24" tests/e2e/media.sh ./target/release/arara
       - name: WebDriver (Linux, sob xvfb)
         if: runner.os == 'Linux'
         run: |
@@ -142,6 +177,8 @@ jobs:
           path: |
             smoke.png
             target/e2e/*.png
+            target/e2e/media/media.png
+            target/e2e/media/arara.log
 
   supply-chain:
     name: Cadeia de suprimentos

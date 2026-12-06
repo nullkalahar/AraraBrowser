@@ -88,7 +88,35 @@ pub const MACOS_CONTENT_PROFILE_STAGE2: &str = r#"
 ; Fontes do sistema (CoreText).
 (allow mach-lookup (global-name "com.apple.fonts"))
 (allow user-preference-read (preference-domain "com.apple.CoreText"))
+
+; Som (ADR 0023): o GStreamer do Servo toca no processo de conteúdo e o
+; osxaudiosink fala com o servidor de áudio do sistema. O microfone continua
+; protegido pela permissão do macOS (TCC), que este processo não pede.
+(allow mach-lookup
+  (global-name "com.apple.audio.audiohald")
+  (global-name "com.apple.audio.AudioComponentRegistrar"))
+(allow user-preference-read (preference-domain "com.apple.coreaudio"))
 "#;
+
+/// Pasta do socket do servidor de som (PulseAudio ou PipeWire com
+/// pipewire-pulse) que a sandbox de arquivos do Linux deixa visível, para o
+/// GStreamer tocar áudio no processo de conteúdo (ADR 0023). Vem de
+/// `PULSE_SERVER=unix:<socket>` ou de `$XDG_RUNTIME_DIR/pulse`. Só pastas
+/// absolutas; `None` se não houver servidor de som.
+pub fn sound_socket_dir(
+    pulse_server: Option<&std::ffi::OsStr>,
+    xdg_runtime_dir: Option<&std::ffi::OsStr>,
+) -> Option<std::path::PathBuf> {
+    use std::path::{Path, PathBuf};
+    if let Some(server) = pulse_server.and_then(|s| s.to_str())
+        && let Some(sock) = server.strip_prefix("unix:")
+    {
+        let dir = Path::new(sock).parent()?;
+        return dir.is_absolute().then(|| dir.to_path_buf());
+    }
+    let run = PathBuf::from(xdg_runtime_dir?);
+    run.is_absolute().then(|| run.join("pulse"))
+}
 
 /// Escapa um caminho para um literal de string SBPL.
 fn sbpl_string(s: &str) -> String {
@@ -445,6 +473,20 @@ mod imp {
                 },
                 None => None,
             };
+            // Som (ADR 0023): a pasta do socket do PulseAudio/PipeWire. Pode
+            // estar em /tmp também, então o descritor vem antes da montagem.
+            let sound = super::super::sound_socket_dir(
+                std::env::var_os("PULSE_SERVER").as_deref(),
+                std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+            )
+            .filter(|d| d.is_dir())
+            .and_then(|d| {
+                let c = cpath(&d).ok()?;
+                // SAFETY: `c` vive até o fim da chamada.
+                let fd =
+                    unsafe { libc::open(c.as_ptr(), libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+                (fd >= 0).then_some((d, fd))
+            });
             let exe_dir = std::env::current_exe()?
                 .parent()
                 .map(Path::to_path_buf)
@@ -478,6 +520,13 @@ mod imp {
             )?;
             if !exe_dir.starts_with("/usr") && !exe_dir.starts_with("/opt") {
                 bind(&exe_dir, &target(&root, &exe_dir, true)?, true)?;
+            }
+            // Só leitura: conectar a um socket Unix não precisa de escrita.
+            if let Some((dir, fd)) = sound {
+                let src = PathBuf::from(format!("/proc/self/fd/{fd}"));
+                bind(&src, &target(&root, &dir, true)?, true)?;
+                // SAFETY: fecha o descritor que abrimos acima.
+                unsafe { libc::close(fd) };
             }
             if let (Some(dir), Some(fd)) = (&ipc_dir, ipc_fd) {
                 let src = PathBuf::from(format!("/proc/self/fd/{fd}"));
@@ -640,5 +689,57 @@ mod imp {
 
     pub fn enter(_profile: &str) -> Result<(), SandboxError> {
         Err(SandboxError::Unsupported)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    use std::ffi::OsStr;
+    #[cfg(unix)]
+    use std::path::PathBuf;
+
+    use super::*;
+
+    // Caminhos Unix: no Windows "/run/..." não é absoluto (e não há PulseAudio).
+    #[cfg(unix)]
+    #[test]
+    fn sound_socket_from_pulse_server() {
+        assert_eq!(
+            sound_socket_dir(Some(OsStr::new("unix:/run/user/1000/pulse/native")), None),
+            Some(PathBuf::from("/run/user/1000/pulse"))
+        );
+        // Servidor de rede ou caminho relativo: nada fica visível.
+        assert_eq!(
+            sound_socket_dir(Some(OsStr::new("unix:pulse/native")), None),
+            None
+        );
+    }
+
+    // Caminhos Unix: no Windows "/run/..." não é absoluto (e não há PulseAudio).
+    #[cfg(unix)]
+    #[test]
+    fn sound_socket_from_runtime_dir() {
+        assert_eq!(
+            sound_socket_dir(None, Some(OsStr::new("/run/user/1000"))),
+            Some(PathBuf::from("/run/user/1000/pulse"))
+        );
+        assert_eq!(
+            sound_socket_dir(Some(OsStr::new("tcp:localhost")), Some(OsStr::new("/run/user/7"))),
+            Some(PathBuf::from("/run/user/7/pulse"))
+        );
+        assert_eq!(sound_socket_dir(None, Some(OsStr::new("relativo"))), None);
+        assert_eq!(sound_socket_dir(None, None), None);
+    }
+
+    #[test]
+    fn macos_stage2_allows_audio_but_not_more() {
+        let p = macos_stage2_profile(std::path::Path::new("/Applications/Arara.app/Contents/MacOS"));
+        assert!(p.contains("com.apple.audio.audiohald"));
+        assert!(p.contains("(deny default)"));
+        assert!(
+            !p.contains("network-outbound"),
+            "rede continua negada pelo deny default"
+        );
     }
 }

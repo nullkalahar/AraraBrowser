@@ -58,6 +58,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: servo
+      - name: Liberar disco (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
       - name: Dependências de sistema (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -65,12 +70,35 @@ jobs:
           sudo apt-get install -y libx11-dev libxkbcommon-dev libxkbcommon-x11-0 libxcursor-dev libxrandr-dev \
             libxi-dev libegl1-mesa-dev libgl1-mesa-dri libfontconfig1-dev libfreetype6-dev \
             libharfbuzz-dev clang libclang-dev
+          sudo apt-get install -y $(tools/gstreamer.sh --deps-apt)
           echo "LIBCLANG_PATH=$(dirname "$(readlink -f "$(command -v clang)")")/../lib" >> "$GITHUB_ENV"
+      # Mesmos passos do CI (ADR 0023): o lançamento sai com áudio e vídeo.
+      - name: Cache do GStreamer (macOS/Windows)
+        if: runner.os != 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: .toolchain/downloads
+          key: gstreamer-dl-${{ runner.os }}-${{ hashFiles('tools/gstreamer.sh', 'tools/gstreamer.ps1') }}
+      - name: GStreamer (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          tools/gstreamer.sh
+          tools/gstreamer.sh --github-env >> "$GITHUB_ENV"
+      - name: GStreamer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tools/gstreamer.ps1
       - name: Bindgen com a STL do Visual Studio (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: echo "BINDGEN_EXTRA_CLANG_ARGS=-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> "$GITHUB_ENV"
-      - run: cargo build -p arara-app --release
+      # Licenças de terceiros: embutidas no binário e copiadas nos pacotes (ADR 0022).
+      - name: Avisos de licença (THIRD_PARTY_NOTICES)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then PY=python; else PY=python3; fi
+          $PY -I tools/third_party_notices.py --check
+      - run: cargo build -p arara-app --release --features media
       - name: Versão embutida
         shell: bash
         run: |

@@ -63,3 +63,4 @@ panic = "abort"
 [patch.crates-io]
 servo-net = { path = "patches/servo-net" }
 servo-webdriver-server = { path = "patches/servo-webdriver-server" }
+servo-webgl = { path = "patches/servo-webgl" }

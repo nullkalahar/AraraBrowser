@@ -2,6 +2,11 @@
 # Empacota o Arara para macOS: Arara.app + Arara.dmg em target/package/.
 # Uso: source ./env.sh && tools/package-macos.sh [--skip-build]
 #
+# Mídia (ADR 0023): o build leva `--features media` quando há GStreamer
+# (tools/gstreamer.sh). Um GStreamer mínimo — só os plugins que o Servo carrega
+# e as bibliotecas de que eles dependem — vai em Contents/MacOS/lib.
+# ARARA_NO_MEDIA=1 empacota sem mídia.
+#
 # Assinatura: ad-hoc por padrão (roda na máquina local). Para distribuir,
 # defina ARARA_SIGN_IDENTITY="Developer ID Application: ..." e depois
 # notarize com `xcrun notarytool submit target/package/Arara.dmg`.
@@ -17,14 +22,26 @@ IDENTITY="${ARARA_SIGN_IDENTITY:--}"
 if [[ ! -s THIRD_PARTY_NOTICES ]]; then
   python3 -I tools/third_party_notices.py
 fi
+GST_FW="${ARARA_GSTREAMER_FRAMEWORK:-$(tools/gstreamer.sh --prefix)}"
 if [[ "${1:-}" != "--skip-build" ]]; then
-  cargo build --release -p arara-app
+  if [[ "${ARARA_NO_MEDIA:-}" != 1 ]]; then
+    eval "$(tools/gstreamer.sh --env)"
+    cargo build --release -p arara-app --features media
+  else
+    cargo build --release -p arara-app
+  fi
 fi
 
 rm -rf "$APP" "$OUT/Arara.dmg" "$OUT/icon.iconset"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$OUT/icon.iconset"
 cp target/release/arara "$APP/Contents/MacOS/arara"
 cp LICENSE THIRD_PARTY_NOTICES "$APP/Contents/Resources/"
+SIZE_BEFORE_GST=$(du -sk "$APP" | cut -f1)
+if otool -L "$APP/Contents/MacOS/arara" | grep -q libgstreamer; then
+  python3 -I tools/gst_bundle.py --gst "$GST_FW" --bin "$APP/Contents/MacOS/arara" \
+    --out "$APP/Contents/MacOS/lib"
+  echo "GStreamer: +$(( ($(du -sk "$APP" | cut -f1) - SIZE_BEFORE_GST) / 1024 )) MB no .app"
+fi
 
 # Ícone (.icns) a partir do PNG gerado.
 python3 tools/make_icon.py "$OUT/icon-1024.png"
@@ -73,11 +90,33 @@ cat > "$APP/Contents/Info.plist" <<PLIST
       <array><string>public.html</string><string>public.xhtml</string></array>
     </dict>
   </array>
+  <!-- Mídia (ADR 0023): o VideoToolbox precisa do IOKit, que a sandbox do
+       processo de conteúdo nega; os decodificadores de software (libav, vpx)
+       ficam com a vez. O registro de plugins não forka (exec é negado). -->
+  <key>LSEnvironment</key>
+  <dict>
+    <key>GST_PLUGIN_FEATURE_RANK</key><string>vtdec:NONE,vtdec_hw:NONE</string>
+    <key>GST_REGISTRY_FORK</key><string>no</string>
+  </dict>
 </dict>
 </plist>
 PLIST
 
-codesign --force --options runtime --entitlements tools/macos-entitlements.plist --timestamp=none -s "$IDENTITY" "$APP"
+ENTITLEMENTS=tools/macos-entitlements.plist
+if [[ -d "$APP/Contents/MacOS/lib" ]]; then
+  # Cada biblioteca é assinada antes do pacote (o codesign do .app não desce nelas).
+  find "$APP/Contents/MacOS/lib" -type f -name '*.dylib' -print0 |
+    xargs -0 codesign --force --options runtime --timestamp=none -s "$IDENTITY"
+  if [[ "$IDENTITY" == "-" ]]; then
+    # Assinatura ad-hoc não tem Team ID, e a validação de bibliotecas do
+    # runtime endurecido recusaria as do GStreamer. Só em builds locais/CI;
+    # o pacote distribuído (Developer ID) assina tudo com a mesma identidade.
+    ENTITLEMENTS="$OUT/entitlements-adhoc.plist"
+    cp tools/macos-entitlements.plist "$ENTITLEMENTS"
+    /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-library-validation bool true" "$ENTITLEMENTS"
+  fi
+fi
+codesign --force --options runtime --entitlements "$ENTITLEMENTS" --timestamp=none -s "$IDENTITY" "$APP"
 codesign --verify --strict "$APP"
 
 hdiutil create -quiet -volname "Arara" -srcfolder "$APP" -ov -format UDZO "$OUT/Arara.dmg"

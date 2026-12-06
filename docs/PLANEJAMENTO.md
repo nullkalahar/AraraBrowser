@@ -83,7 +83,7 @@ A vantagem competitiva real não é "ser igual ao Chrome": é **ser mais seguro 
 | CSS | Stylo (compartilhado com Firefox) | maduro |
 | Render | WebRender + wgpu | bom; otimizar memória |
 | Rede | hyper + rustls | adicionar HTTP/3 (quinn/h3), ECH |
-| Mídia | GStreamer | avaliar alternativa leve; codecs via SO (H.264/HEVC licenciados) |
+| Mídia | GStreamer (ADR 0023) | mínimo empacotado no macOS/Windows, do sistema no Linux; codecs via SO (H.264/HEVC licenciados) antes da beta pública |
 | Acessibilidade | AccessKit | integração ainda em andamento no Servo |
 
 **Estratégia com o Servo:** manter um **fork com rebase contínuo** (semanal) e **contribuir upstream tudo que for possível**. Fork divergente é dívida técnica que mata projetos de navegador.
@@ -311,9 +311,11 @@ Legenda: ✅ feito e verificado · 🟡 parcial · ⬜ não iniciado
 |---|---|
 | Localizar na página (Cmd/Ctrl+F) | ✅ via script na página (`ui/find.js`); busca nativa no motor seria melhor |
 | Downloads | ✅ pelo navegador (ADR 0011): extensão e `<a download>` (http, `data:`, `blob:`), cookies do site, `.part` + renomear, quarentena/Mark of the Web, `arara://downloads` e botão com progresso. Falta: downloads sem extensão via `Content-Disposition` (patch no Servo), POST e histórico persistente |
+| Áudio e vídeo | 🟡 GStreamer ligado (feature `media`, ADR 0023): GStreamer 1.26.11 mínimo dentro do `.app` (+26 MB no .dmg) e do zip/MSIX (só os plugins que o Servo carrega e suas dependências; preparado por `tools/gstreamer.sh`/`.ps1` dentro de `.toolchain/`), GStreamer do sistema no `.deb` e runtime do Freedesktop + `ffmpeg-full` no Flatpak. Som no processo de conteúdo com exceções mínimas na sandbox. E2E `tests/e2e/media.sh` (MP4/H.264+AAC e WebM/VP9+Opus tocando, via WebDriver) no CI do Linux. Falta: revisão jurídica das patentes de H.264/AAC (ou decodificadores do sistema), arquivo de licenças LGPL no pacote, remotar o áudio para fora do processo de conteúdo e aceleração por hardware |
+| Compatibilidade (APIs do motor) | 🟡 IntersectionObserver, `adoptedStyleSheets` e FontFace ligados (já implementados no Servo 0.8, desligados por padrão): eram o primeiro erro de ~22 sites em branco (dos 38 com erro de JS coletado) (`docs/compat-triagem.md`). Patch `servo-webgl`: fim do pânico do surfman ao fechar páginas com WebGL (76 sites). IndexedDB e Web Animations ficam para depois (ver a triagem). Medição nova depende do noturno |
 | DevTools | 🟡 servidor remoto do Servo (protocolo do Firefox, `about:debugging` → `localhost:6080`), desligado por padrão, só em 127.0.0.1 e aceitando conexão apenas 2 min após F12; WebDriver W3C com `--webdriver` (só 127.0.0.1, ADR 0015; teste de fumaça no CI do Linux). Inspetor embutido no F12 (`arara://inspect`: elementos com layout, estilo computado completo do elemento clicado, console e rede; ADR 0016). Falta edição de estilos, depurador de JS embutido, diálogos no WebDriver e WebDriver BiDi (o Servo 0.8 não tem) |
 
-O restante não foi iniciado. WebRTC, DRM e mídia dependem do motor
+O restante não foi iniciado. WebRTC e DRM dependem do motor
 e exigem trabalho no Servo; o caminho é contribuir upstream ou manter patches
 via `[patch.crates-io]` (ADR 0001).
 

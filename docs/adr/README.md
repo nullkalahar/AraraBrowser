@@ -27,3 +27,4 @@ Um ADR aceito não é editado: se a decisão mudar, escreva outro que o substitu
 | [0020](0020-catalogo-de-textos.md) | Catálogo de textos pt-BR e inglês | Aceito |
 | [0021](0021-primeira-execucao-e-importacao.md) | Primeira execução e importação de favoritos | Aceito |
 | [0022](0022-licencas-privacidade-e-relatorio-de-site.md) | Licenças, privacidade e relatório "Site não funciona" | Aceito |
+| [0023](0023-audio-e-video-gstreamer.md) | Áudio e vídeo pelo GStreamer | Aceito |

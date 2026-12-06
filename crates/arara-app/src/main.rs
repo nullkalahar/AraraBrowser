@@ -361,7 +361,7 @@ impl App {
             temporary_storage: args.private,
             ..Opts::default()
         };
-        let mut prefs = servo::Preferences::default();
+        let mut prefs = servo::arara_preferences();
         if devtools.enabled {
             prefs.devtools_server_enabled = true;
             prefs.devtools_server_listen_address = devtools::LISTEN_ADDRESS.into();

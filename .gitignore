@@ -1,4 +1,6 @@
 /target/
+# Também como link simbólico (ex.: target -> ../target-media numa worktree).
+/target
 /.toolchain/
 /third_party/servo/target/
 .DS_Store

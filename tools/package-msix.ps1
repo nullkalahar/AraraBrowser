@@ -17,7 +17,7 @@ if (-not (Test-Path THIRD_PARTY_NOTICES) -or (Get-Item THIRD_PARTY_NOTICES).Leng
   python -I tools/third_party_notices.py
   if ($LASTEXITCODE -ne 0) { throw "falha ao gerar THIRD_PARTY_NOTICES" }
 }
-if (-not $SkipBuild) { cargo build --release -p arara-app }
+if (-not $SkipBuild) { ./tools/gstreamer.ps1; cargo build --release -p arara-app --features media }
 
 # Ferramentas do Windows SDK.
 $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Directory |
@@ -55,6 +55,16 @@ $publisher = $certObj.Subject
 # Conteúdo: executável assinado, ícones e manifesto.
 Copy-Item target\release\arara.exe $stage
 Copy-Item LICENSE, THIRD_PARTY_NOTICES $stage
+# GStreamer mínimo ao lado do executável (ADR 0023); sem mídia, não faz nada.
+if ($env:ARARA_GSTREAMER_PREFIX) {
+  python -I tools/gst_bundle.py --gst $env:ARARA_GSTREAMER_PREFIX --bin "$stage\arara.exe" --out $stage
+  if ($LASTEXITCODE -ne 0) { throw "falha ao empacotar o GStreamer" }
+  $dlls = @(Get-ChildItem $stage -Filter *.dll | ForEach-Object { $_.FullName })
+  if ($dlls.Count -gt 0) {
+    & $signtool sign /fd SHA256 /f $pfx /p $password /tr http://timestamp.digicert.com /td SHA256 @dlls
+    if ($LASTEXITCODE -ne 0) { throw "falha ao assinar as DLLs do GStreamer" }
+  }
+}
 & $signtool sign /fd SHA256 /f $pfx /p $password /tr http://timestamp.digicert.com /td SHA256 "$stage\arara.exe"
 if ($LASTEXITCODE -ne 0) { throw "falha ao assinar arara.exe" }
 python tools/make_icon.py "$stage\Assets\Square44x44Logo.png" 44
