@@ -694,11 +694,15 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::ffi::OsStr;
+    #[cfg(unix)]
     use std::path::PathBuf;
 
     use super::*;
 
+    // Caminhos Unix: no Windows "/run/..." não é absoluto (e não há PulseAudio).
+    #[cfg(unix)]
     #[test]
     fn sound_socket_from_pulse_server() {
         assert_eq!(
@@ -712,6 +716,8 @@ mod tests {
         );
     }
 
+    // Caminhos Unix: no Windows "/run/..." não é absoluto (e não há PulseAudio).
+    #[cfg(unix)]
     #[test]
     fn sound_socket_from_runtime_dir() {
         assert_eq!(
