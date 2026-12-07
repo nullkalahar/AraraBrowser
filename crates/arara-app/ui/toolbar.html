@@ -5,16 +5,17 @@
 <title>Arara</title>
 <style>
   :root {
-    --bg: #e9ebef;
-    --bar: #ffffff;
-    --tab: #dfe2e8;
-    --tab-hover: #d3d7de;
-    --text: #1d2129;
-    --muted: #5d6573;
-    --accent: #d9342b;   /* vermelho-arara */
-    --accent-2: #1e5aa8; /* azul-arara */
-    --ok: #1f8a4c;
-    --border: #cfd3da;
+    /* Tokens da marca Arara (AraraBrand/tokens/tokens.json). */
+    --bg: #e9e6de;       /* areia */
+    --bar: #f7f6f2;      /* papel */
+    --tab: #dedad1;
+    --tab-hover: #d3cfc5;
+    --text: #141416;     /* tinta */
+    --muted: #6e6a62;    /* pedra */
+    --accent: #1d3b8f;   /* azul-arara 700 */
+    --accent-2: #3461d1; /* azul-arara 500: foco */
+    --ok: #1e7a52;
+    --border: #d9d5cb;   /* linha */
     --radius: 9px;
   }
   * { box-sizing: border-box; }
@@ -61,7 +62,7 @@
     font-size: 17px; color: var(--text); flex: none; padding: 0;
   }
   .btn:hover:not(:disabled) { background: var(--bg); }
-  .btn:disabled { color: #b8bdc6; }
+  .btn:disabled { color: #b4b0a7; }
   /* min-width: 0 e border-box: sem isso o campo cresce com o tamanho do
      endereço e empurra os botões para fora da janela. */
   #omni {
@@ -84,7 +85,7 @@
   }
   #suggest.open { display: block; }
   .sg { display: flex; gap: 10px; align-items: baseline; padding: 7px 14px; white-space: nowrap; overflow: hidden; }
-  .sg.sel, .sg:hover { background: #eef3fb; }
+  .sg.sel, .sg:hover { background: #e3e9f9; }
   .sg .t { font-size: 14px; overflow: hidden; text-overflow: ellipsis; }
   .sg .u { color: var(--accent-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
   .sg .k { color: var(--muted); width: 16px; flex: none; text-align: center; }
@@ -95,7 +96,7 @@
     border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; line-height: 16px;
   }
   #shield.off { opacity: 0.45; }
-  #star.on { color: #e0a100; }
+  #star.on { color: #d99a1e; } /* bico */
   #dl { position: relative; display: flex; align-items: center; justify-content: center; }
   #dl[hidden] { display: none; }
   #dl.active svg.arrow { color: var(--accent); }
@@ -116,10 +117,10 @@
   #find-q.none { border-color: var(--accent); }
   #find-count { min-width: 56px; color: var(--muted); font-variant-numeric: tabular-nums; }
   #find .btn { width: 28px; height: 28px; font-size: 14px; }
-  body.private { --bg: #2b2540; --bar: #3a3254; --tab: #352e4c; --tab-hover: #423a5c; --text: #f2eefb; --muted: #b7aed0; --border: #4b4266; }
-  body.private #url:focus, body.private #find-q:focus { background: #2b2540; }
-  body.private #suggest { background: #3a3254; }
-  body.private .sg.sel, body.private .sg:hover { background: #4b4266; }
+  body.private { --bg: #0e1d45; --bar: #16295a; --tab: #132552; --tab-hover: #1d3366; --text: #edebe5; --muted: #b4b0a7; --border: #2a3f75; --accent: #93a9ec; --accent-2: #93a9ec; }
+  body.private #url:focus, body.private #find-q:focus { background: #0e1d45; }
+  body.private #suggest { background: #16295a; }
+  body.private .sg.sel, body.private .sg:hover { background: #2a3f75; }
 </style>
 </head>
 <body>
@@ -135,7 +136,7 @@
     </div>
     <button class="btn" id="star" title="{{t:toolbar.star}}">&#9734;</button>
     <button class="btn" id="shield" title="{{t:toolbar.shield}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2.5 4 5.5v6c0 5 3.4 8.8 8 10 4.6-1.2 8-5 8-10v-6z"/></svg><span class="count" hidden></span></button>
-    <button class="btn" id="dl" title="{{t:toolbar.downloads}}" hidden><svg class="arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><svg class="ring" viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="none" stroke="#d9342b" stroke-width="2.5" pathLength="100" stroke-dasharray="0 100"/></svg></button>
+    <button class="btn" id="dl" title="{{t:toolbar.downloads}}" hidden><svg class="arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><svg class="ring" viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="none" stroke="#1d3b8f" stroke-width="2.5" pathLength="100" stroke-dasharray="0 100"/></svg></button>
     <button class="btn" id="menu" title="{{t:toolbar.menu}}">&#9776;</button>
   </div>
   <div id="find">

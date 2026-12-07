@@ -1,16 +1,16 @@
-:root { --text:#1d2129; --muted:#5d6573; --accent:#d9342b; --accent-2:#1e5aa8; --bg:#f6f7f9; --card:#fff; --border:#e1e4ea; }
+/* Tokens da marca Arara (AraraBrand/tokens/tokens.json). */
+:root { --text:#141416; --muted:#6e6a62; --accent:#f2b33d; --accent-2:#1d3b8f; --bg:#f7f6f2; --card:#fff; --border:#d9d5cb; }
 * { box-sizing: border-box; }
 body { margin:0; font:15px -apple-system,"Segoe UI",system-ui,Arial,sans-serif; color:var(--text); background:var(--bg); }
 main { max-width: 860px; margin: 0 auto; padding: 48px 24px; }
 h1 { font-size: 26px; margin: 0 0 24px; }
 a { color: var(--accent-2); text-decoration: none; }
 a:hover { text-decoration: underline; }
-.logo { font-size: 44px; font-weight: 800; letter-spacing: -1px; text-align:center; margin: 40px 0 28px; }
-.logo span:nth-child(1) { color: var(--accent); }
-.logo span:nth-child(2) { color: #e0a100; }
-.logo span:nth-child(3) { color: var(--accent-2); }
+.logo { display:flex; align-items:center; justify-content:center; gap:10px; font-size: 44px; font-weight: 700; letter-spacing: -1px; color:#0e1d45; margin: 40px 0 28px; }
+.logo svg { width: 64px; height: 64px; flex: none; }
 form.search { display:flex; justify-content:center; margin-bottom: 40px; }
-form.search input { width: 100%; max-width: 580px; height: 48px; border-radius: 24px; border: 1px solid var(--border); padding: 0 22px; font: inherit; font-size: 16px; background: var(--card); box-shadow: 0 2px 10px rgba(0,0,0,.06); outline:none; }
+form.search input { width: 100%; max-width: 580px; height: 48px; border-radius: 24px; border: 1px solid var(--border); padding: 0 22px; font: inherit; font-size: 16px; background: var(--card); outline:none; }
+form.search input:focus { border-color: #3461d1; }
 form.search input:focus { border-color: var(--accent-2); }
 .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
 .site { display:block; background:var(--card); border:1px solid var(--border); border-radius: 12px; padding: 14px; overflow:hidden; color: var(--text); }
@@ -34,11 +34,11 @@ form.settings h2 { font-size: 15px; margin: 0 0 12px; }
 form.settings label { display: block; margin: 8px 0; }
 form.settings select { margin-left: 8px; height: 30px; font: inherit; }
 form.settings button { height: 36px; padding: 0 20px; border-radius: 18px; border: 0; background: var(--accent-2); color: #fff; font: inherit; }
-.notice { background: #e8f4ec; color: #1f6b3d; border-radius: 10px; padding: 10px 14px; }
+.notice { background: #e6f2ec; color: #1e7a52; border-radius: 10px; padding: 10px 14px; }
 .hint { color: var(--muted); font-size: 13px; }
 /* AraraShield */
 .settings label.block { display: flex; flex-direction: column; gap: 6px; }
-.settings textarea { width: 100%; box-sizing: border-box; font: 13px ui-monospace, Menlo, monospace; padding: 8px; border: 1px solid #c9ced6; border-radius: 6px; resize: vertical; }
+.settings textarea { width: 100%; box-sizing: border-box; font: 13px ui-monospace, Menlo, monospace; padding: 8px; border: 1px solid #d9d5cb; border-radius: 6px; resize: vertical; }
 main.blocked { max-width: 560px; margin-top: 12vh; }
 main.blocked .host { font-size: 20px; font-weight: 600; word-break: break-all; }
 main.blocked dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
@@ -55,7 +55,7 @@ a.button {
   display: inline-block; padding: 6px 12px; border: 1px solid var(--border, #d0d5dd);
   border-radius: 8px; color: inherit; text-decoration: none; font-size: 13px; background: #fff;
 }
-a.button:hover { background: #eef3fb; }
+a.button:hover { background: #e3e9f9; }
 ul.downloads { list-style: none; padding: 0; margin: 16px 0; }
 li.download {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;

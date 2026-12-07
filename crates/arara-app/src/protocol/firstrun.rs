@@ -87,7 +87,7 @@ impl AraraProtocol {
             )
         };
         let body = format!(
-            r#"<main class="welcome"><div class="logo"><span>a</span><span>r</span><span>ara</span></div>
+            r#"<main class="welcome">{logo}
 <h1>{title}</h1><p>{intro}</p>
 <form class="settings" action="arara://welcome/save">
 <input type="hidden" name="t" value="{token}">
@@ -103,6 +103,7 @@ impl AraraProtocol {
 <button type="submit" id="comecar">{start}</button>
 <a class="button" href="arara://newtab/">{skip}</a>
 </form></main>"#,
+            logo = super::LOGO,
             title = t("welcome.title"),
             intro = t("welcome.intro"),
             engine_h = t("welcome.engine"),

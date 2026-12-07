@@ -19,6 +19,9 @@ use std::pin::Pin;
 use std::sync::Mutex;
 use std::sync::mpsc::Sender;
 
+/// Logotipo das páginas internas: o símbolo da arara-azul e "arara" (marca Arara, AraraBrand).
+pub(crate) const LOGO: &str = r##"<div class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.8 5.4C18.6 5.2 22 9.2 22 13.9C22 17.2 20.4 19.9 17.8 21.4C18.4 19.2 18.1 17 16.8 15.4C15.3 13.6 13.3 12.8 11 12.8Z" fill="#141416"/> <path d="M11.4 13.7C13.8 13.5 15.6 14.3 16.4 16C15.3 17.8 13.5 18.8 11.4 18.9Z" fill="#3A3A42"/> <circle cx="9" cy="11" r="7" fill="#1D3B8F"/> <path d="M15.4 13.8A7 7 0 0 1 11.3 17.6" fill="none" stroke="#F2B33D" stroke-width="1.5" stroke-linecap="round"/> <circle cx="9.6" cy="8.8" r="2.2" fill="#F2B33D"/> <circle cx="10" cy="8.8" r="1.1" fill="#141416"/></svg><span>arara</span></div>"##;
+
 use std::sync::Arc;
 
 use arara_core::Settings;
@@ -775,7 +778,7 @@ impl AraraProtocol {
         let blocked = self.blocked_total.load(std::sync::atomic::Ordering::Relaxed);
         let body = format!(
             r#"<main>
-<div class="logo"><span>a</span><span>r</span><span>ara</span></div>
+{logo}
 <form class="search" id="f"><input id="q" autofocus placeholder="{placeholder}" autocomplete="off"></form>
 <div class="grid">{grid}</div>
 <p class="stats">{stats}</p>
@@ -789,6 +792,7 @@ document.getElementById("f").addEventListener("submit", async (e) => {{
   if (target) location.href = target;
 }});
 </script>"#,
+            logo = LOGO,
             placeholder = t("toolbar.url"),
             stats = tf("newtab.blocked", &[&blocked.to_string()]),
         );

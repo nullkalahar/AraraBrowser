@@ -16,9 +16,11 @@ Primeira beta pública (em preparação).
 - A barra de endereço não cresce mais com endereços longos: antes ela
   empurrava os botões da direita para fora da janela.
 - Windows: abrir o Arara não abre mais uma janela de console junto.
-- Novo ícone, no estilo do ecossistema Arara (`packaging/icons/arara.svg`):
-  no `.exe`, na janela e na barra de tarefas, no MSIX, no `.app` e nos pacotes
-  do Linux.
+- Nova identidade visual da marca Arara: ícone da família (globo com o
+  cursor sobre o Azul-arara), cores da barra, dos menus e das páginas internas
+  vindas dos tokens da marca, e a arara-azul no logotipo da nova aba e da
+  primeira execução. O ícone vai no `.exe`, na janela e na barra de tarefas,
+  no MSIX, no `.app` e nos pacotes do Linux (`packaging/icons/arara.svg`).
 - Uma página da web conseguia ler o texto da recusa ("proibido") ao pedir
   uma página interna `arara://` por `fetch()`. Agora a recusa é um erro de
   rede, sem corpo nem status (ADR 0018).
